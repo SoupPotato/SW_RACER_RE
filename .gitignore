@@ -62,3 +62,8 @@ assets_test/gltf/*
 # Download the vcpp5 iso for initial compiler configuration here: https://winworldpc.com/product/visual-c/5x
 vcpp5.iso
 
+
+# Build tools for build.ps1 (CMake, Ninja, llvm-mingw), if kept inside the repo
+/tools/cmake/
+/tools/ninja/
+/tools/llvm-mingw/
