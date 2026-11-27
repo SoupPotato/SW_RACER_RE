@@ -47,7 +47,7 @@ namespace {
         float cockpit_yaw = 4.0f;     // max cockpit yaw toward the inside of the turn, degrees
         float cockpit_bob = 0.05f;    // max vertical cockpit offset, fraction of pod length
         float swing_hz = 1.4f;        // cockpit swing frequency
-        float swing_damping = 0.22f;  // damping ratio (lower = more overshoot / swinging)
+        float swing_damping = 1.0f;   // damping ratio (lower = more overshoot / swinging; 1 = none)
         bool roll_with_bank = true;   // engines roll to match the tilt instead of just rising/dropping
         float cockpit_follow = 0.8f;  // how much of that tilt roll the cockpit takes (0..1)
         float engine_bank = 8.0f;     // max extra engine roll into turns, degrees
