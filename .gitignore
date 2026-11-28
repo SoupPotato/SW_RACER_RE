@@ -67,3 +67,6 @@ vcpp5.iso
 /tools/cmake/
 /tools/ninja/
 /tools/llvm-mingw/
+
+# The pod editor workspace (the mod makes it; the editor builds into it)
+tools/pod_editor/workspace/

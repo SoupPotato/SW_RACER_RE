@@ -33,7 +33,7 @@ static const char *saved_modelblock_path = nullptr;
 static std::string temp_block_path_storage;// keeps the swapped-in path alive
 
 // The folders holding replacement models: the game's, then the pod editor's workspace
-// (Desktop/SWEP1R Pod Editor/replacement_models, written by its Build & install), which wins.
+// (tools/pod_editor/workspace/replacement_models, written by its Build & install), which wins.
 static std::vector<fs::path> replacement_dirs() {
     std::vector<fs::path> dirs = {"./assets/replacement_models/"};
     if (!pod_workspace().empty())
@@ -72,11 +72,11 @@ void refresh_replacement_models() {
             std::smatch match;
             if (std::regex_match(filename, match, file_regex)) {
                 const int id = std::stoi(match.str(1));
-                // A model built by the pod editor carries <id>.base: the fingerprint of the base model it
+                // A model built by the pod editor carries <id>.hash: the fingerprint of the base model it
                 // was built from. If this game's base model for that id is different (the file came from
                 // other game data), it would load as garbage or not at all: leave it out and say so.
                 {
-                    std::ifstream stamp(fs::path(entry.path()).replace_extension(L".base"));
+                    std::ifstream stamp(fs::path(entry.path()).replace_extension(L".hash"));
                     std::string want;
                     if (stamp && std::getline(stamp, want)) {
                         while (!want.empty() && (want.back() == '\r' || want.back() == ' '))
@@ -120,7 +120,7 @@ bool try_prepare_loose_model(MODELID *model_id) {
 
     const std::string src = it->second.generic_string();
 
-    // read the raw chunk file (wide path: the workspace is on the user's Desktop)
+    // read the raw chunk file (wide path: the workspace can be anywhere)
     FILE *f = _wfopen(it->second.c_str(), L"rb");
     if (!f) {
         fprintf(hook_log, "[model_replacement] could not open %s\n", src.c_str());
@@ -182,7 +182,7 @@ bool try_prepare_loose_model(MODELID *model_id) {
         const int err = errno;
         fprintf(hook_log, "[model_replacement] could not write temp block %s (%s)\n", temp_block_path_storage.c_str(),
                 strerror(err));
-        // Still no (a read-only game folder?): the pod editor's workspace on the Desktop, by full path.
+        // Still no (a read-only game folder?): the pod editor's workspace, by full path.
         if (!pod_workspace().empty()) {
             temp_block_path_storage = (pod_workspace() / L".loose_model_cache.bin").generic_string();
             out = fopen(temp_block_path_storage.c_str(), "wb");
@@ -260,28 +260,31 @@ namespace {
     }
 }// namespace
 
+namespace {
+    // One model of a model block file (out_modelblock.bin): its mask and data. The file starts with
+    // the model count, then per model the offsets of its mask and data (big-endian); the next
+    // offset after a model's data offset ends it.
+    bool read_block_entry(const char *path, int id, std::vector<uint8_t> &mask, std::vector<uint8_t> &data) {
+        std::ifstream f(path, std::ios::binary);
+        uint8_t head[4], w[12];
+        if (id < 0 || !f.read((char *) head, 4) || (uint32_t) id >= be32(head))
+            return false;
+        if (!f.seekg(4 + 8 * (std::streamoff) id) || !f.read((char *) w, 12))
+            return false;
+        const uint32_t mask_off = be32(w), model_off = be32(w + 4), end = be32(w + 8);
+        if (model_off < mask_off || end < model_off || end - mask_off >= (64u << 20))
+            return false;
+        mask.resize(model_off - mask_off);
+        data.resize(end - model_off);
+        return f.seekg(mask_off) && f.read((char *) mask.data(), (std::streamsize) mask.size()) &&
+               f.read((char *) data.data(), (std::streamsize) data.size());
+    }
+}// namespace
+
 bool read_base_model(int id, std::vector<uint8_t> &mask, std::vector<uint8_t> &data) {
     std::error_code ec;
     const char *path = fs::exists(MODELBLOCK_ORIGINAL_PATH, ec) ? MODELBLOCK_ORIGINAL_PATH : MODELBLOCK_PATH;
-    FILE *f = fopen(path, "rb");
-    if (!f)
-        return false;
-    bool ok = false;
-    uint8_t head[4];
-    if (id >= 0 && fread(head, 1, 4, f) == 4 && (uint32_t) id < be32(head)) {
-        uint8_t w[12];
-        if (fseek(f, 4 + 8 * id, SEEK_SET) == 0 && fread(w, 1, 12, f) == 12) {
-            const uint32_t mask_off = be32(w), model_off = be32(w + 4), end = be32(w + 8);
-            if (model_off >= mask_off && end >= model_off && end - mask_off < (64u << 20)) {
-                mask.resize(model_off - mask_off);
-                data.resize(end - model_off);
-                ok = fseek(f, (long) mask_off, SEEK_SET) == 0 && fread(mask.data(), 1, mask.size(), f) == mask.size() &&
-                     fread(data.data(), 1, data.size(), f) == data.size();
-            }
-        }
-    }
-    fclose(f);
-    return ok;
+    return read_block_entry(path, id, mask, data);
 }
 
 bool read_loaded_model(int id, std::vector<uint8_t> &mask, std::vector<uint8_t> &data) {
@@ -301,25 +304,7 @@ bool read_loaded_model(int id, std::vector<uint8_t> &mask, std::vector<uint8_t> 
         }
     }
     // The game's block as it is (with any models written into it).
-    FILE *f = fopen(MODELBLOCK_PATH, "rb");
-    if (!f)
-        return false;
-    bool ok = false;
-    uint8_t head[4];
-    if (id >= 0 && fread(head, 1, 4, f) == 4 && (uint32_t) id < be32(head)) {
-        uint8_t w[12];
-        if (fseek(f, 4 + 8 * id, SEEK_SET) == 0 && fread(w, 1, 12, f) == 12) {
-            const uint32_t mask_off = be32(w), model_off = be32(w + 4), end = be32(w + 8);
-            if (model_off >= mask_off && end >= model_off && end - mask_off < (64u << 20)) {
-                mask.resize(model_off - mask_off);
-                data.resize(end - model_off);
-                ok = fseek(f, (long) mask_off, SEEK_SET) == 0 && fread(mask.data(), 1, mask.size(), f) == mask.size() &&
-                     fread(data.data(), 1, data.size(), f) == data.size();
-            }
-        }
-    }
-    fclose(f);
-    return ok;
+    return read_block_entry(MODELBLOCK_PATH, id, mask, data);
 }
 
 std::string model_fingerprint(const std::vector<uint8_t> &mask, const std::vector<uint8_t> &data) {
