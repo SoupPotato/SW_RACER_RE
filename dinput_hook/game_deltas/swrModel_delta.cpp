@@ -182,12 +182,42 @@ static bool ensure_hd_fonts_built() {
 
 // Point the font-table slots at the HD materials. Safe any time after swrText_InitFonts_delta has
 // run. Fails (HD stays off) if the assets are missing.
+// Glyphs the HD sheets add that the built-in fonts lack (their table entries are blank). Positions
+// and sizes are on the font's 64x128 grid (the HD sheets are 8x that); they're patched in only
+// while the HD fonts are on, so the built-in fonts keep their blanks.
+struct HdExtraGlyph {
+    int font;// swrText_fonts index ("~f4" is swrText_fonts[4], see swrText_InitFonts)
+    char c;
+    swrTextGlyph glyph;
+};
+static swrTextGlyph hd_glyph(short advance, short u, short v, short w, short h) {
+    swrTextGlyph g{};
+    g.advance = advance;// byte 0: page 0, byte 1: 0
+    // unk04: y offset, x offset, u, v, w
+    const short rest[5] = {0, 0, u, v, w};
+    memcpy(g.unk04, rest, sizeof(rest));
+    g.height = h;
+    return g;
+}
+static const HdExtraGlyph kHdExtraGlyphs[] = {
+    // Tahoma Bold '&' drawn at (16, 760) on font4_0.png, capital height.
+    {4, '&', hd_glyph(7, 2, 95, 6, 5)},
+};
+
 static bool hd_font_enable(ModId self, void *) {
     if (!ensure_hd_fonts_built())
         return false;
     for (int i = 0; i < kNumHdFontSlots; i++) {
         if (!PatchPointer(mod_owner(self), kHdFontSlots[i].page,
                           (uint32_t) (uintptr_t) g_hdFontMaterial[i]))
+            return false;
+    }
+    for (const HdExtraGlyph &e: kHdExtraGlyphs) {
+        swrFont &font = swrText_fonts[e.font];
+        const uint8_t c = (uint8_t) e.c;
+        if (font.glyphs == nullptr || c < font.firstChar || c > font.lastChar)
+            continue;
+        if (!WriteMemory(mod_owner(self), &font.glyphs[c - font.firstChar], &e.glyph, sizeof(e.glyph)))
             return false;
     }
     return true;
