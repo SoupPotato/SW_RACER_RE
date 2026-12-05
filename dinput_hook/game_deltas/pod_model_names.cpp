@@ -29,11 +29,10 @@ namespace {
     // The manufacturer line under it: the game's default (smaller) font, in the dark yellow of the
     // panel's frame lines (the colour swrRace_VehicleStatisticsSubMenu sets on them), this far down.
     const char* kMakerStyle = "~s";
-    constexpr int kMakerRGB[3] = {163, 190, 17};
-    constexpr int kMakerDy = 11;
 
     bool g_in_panel = false;
-    const char* g_header_drawn = nullptr;// what Translate returned for the header this panel
+    const char* g_header = nullptr;// the header's translated text, while the panel draws
+    int g_racer = -1;// the racer the panel shows
     std::array<std::string, kRacers> g_text;// as drawn; empty: keep the game's header
     std::array<std::string, kRacers> g_maker;// as drawn; empty: no manufacturer line
     bool g_loaded = false;
@@ -43,7 +42,7 @@ namespace {
     std::string translate(char* s) {
         if (s == nullptr)
             return {};
-        const char* t = hook_call_original(swrText_Translate, s);
+        const char* t = swrText_Translate(s);
         return t ? t : "";
     }
 
@@ -171,39 +170,28 @@ namespace {
     }
 
     void swrRace_VehicleStatisticsSubMenu_delta(void* param_1, float param_2, float param_3) {
+        refresh();
+        g_racer = shown_racer();
+        g_header = swrText_Translate(kHeader);// what the panel will hand to swrText_CreateTextEntry1
         g_in_panel = true;
-        g_header_drawn = nullptr;
         hook_call_original(swrRace_VehicleStatisticsSubMenu, param_1, param_2, param_3);
         g_in_panel = false;
-        g_header_drawn = nullptr;
-    }
-
-    char* swrText_Translate_delta(char* text) {
-        if (g_in_panel && text == kHeader) {
-            refresh();
-            const int i = shown_racer();
-            char* out = i >= 0 && !g_text[i].empty() ? g_text[i].data() : hook_call_original(swrText_Translate, text);
-            g_header_drawn = out;
-            return out;
-        }
-        return hook_call_original(swrText_Translate, text);
-    }
-
-    // The header's text entry: the manufacturer line goes right under it, at the same x and fade.
-    void swrText_CreateTextEntry1_delta(int x, int y, int r, int g, int b, int a, char* screenText) {
-        hook_call_original(swrText_CreateTextEntry1, x, y, r, g, b, a, screenText);
-        if (!g_in_panel || screenText == nullptr || screenText != g_header_drawn)
-            return;
-        g_header_drawn = nullptr;// once per panel
-        const int i = shown_racer();
-        if (i >= 0 && !g_maker[i].empty())
-            hook_call_original(swrText_CreateTextEntry1, x, y + kMakerDy, kMakerRGB[0], kMakerRGB[1], kMakerRGB[2], a,
-                               g_maker[i].data());
+        g_header = nullptr;
     }
 }// namespace
 
+char* pod_model_names_filter(char* screenText, char** maker) {
+    *maker = nullptr;
+    if (!g_in_panel || screenText == nullptr || screenText != g_header || g_racer < 0)
+        return screenText;
+    g_header = nullptr;// once per panel
+    if (!g_maker[g_racer].empty())
+        *maker = g_maker[g_racer].data();
+    return g_text[g_racer].empty() ? screenText : g_text[g_racer].data();
+}
+
 void pod_model_names_install_hooks() {
+    // swrText_CreateTextEntry1 is already hooked (swrModel_delta.cpp), which calls
+    // pod_model_names_filter: a second hook on it re-entered itself until the stack overflowed.
     hook_replace(swrRace_VehicleStatisticsSubMenu, swrRace_VehicleStatisticsSubMenu_delta);
-    hook_replace(swrText_Translate, swrText_Translate_delta);
-    hook_replace(swrText_CreateTextEntry1, swrText_CreateTextEntry1_delta);
 }

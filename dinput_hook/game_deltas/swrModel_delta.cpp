@@ -36,6 +36,7 @@ extern "C" {
 
 #include "tracks_delta.h"
 #include "swrRace_delta.h"
+#include "pod_model_names.h"
 
 extern "C" FILE *hook_log;
 
@@ -462,7 +463,12 @@ void swrText_CreateTextEntry1_delta(int x, int y, int r, int g, int b, int a, ch
     // via the trampoline; calling swrText_CreateTextEntry1 by name would re-enter this same hook (the
     // symbol resolves to the hooked EXE address) -> infinite recursion. swrText_CreateTextEntry2_delta
     // calls the DLL copy (not this hook), keeping projected text world-locked.
+    char *maker = nullptr;
+    screenText = pod_model_names_filter(screenText, &maker);// a pod's model name for the stats header
     hook_call_original(swrText_CreateTextEntry1, ui_center_text_x(x), y, r, g, b, a, screenText);
+    if (maker != nullptr)
+        hook_call_original(swrText_CreateTextEntry1, ui_center_text_x(x), y + kPodMakerDy, kPodMakerRGB[0],
+                           kPodMakerRGB[1], kPodMakerRGB[2], a, maker);
 }
 
 // 0x00450560 -- swrText_CreateColorlessEntry1 and 0x00450590 -- swrText_CreateColorlessFormattedEntry1.
