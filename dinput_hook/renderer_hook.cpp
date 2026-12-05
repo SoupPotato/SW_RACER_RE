@@ -56,6 +56,7 @@ extern "C" {
 #include "./game_deltas/swrObjHang_delta.h"
 #include "./game_deltas/sithRender_delta.h"
 #include "./game_deltas/swrRace_delta.h"
+#include "./game_deltas/pod_model_names.h"
 #include "./game_deltas/swrControl_delta.h"
 #include "./game_deltas/swrMain_delta.h"
 #include "./game_deltas/swrMain_smoothing.h"
@@ -3772,6 +3773,9 @@ extern "C" void init_renderer_hooks() {
     // Display-pod animator (hangar inspect / selection menu / cutscenes) - register its cables too.
     hook_function("swrRace_AnimateDisplayPod", (uint32_t) swrRace_AnimateDisplayPod_ADDR,
                   (uint8_t *) swrRace_AnimateDisplayPod_delta);
+
+    // Each racer's pod model name in place of the "VEHICLE STATISTICS" header (assets/pod_model_names.txt).
+    pod_model_names_install_hooks();
 
     hook_function("swrMain_RunFrame", (uint32_t) swrMain_RunFrame_ADDR,
                   (uint8_t *) swrMain_RunFrame_delta);
