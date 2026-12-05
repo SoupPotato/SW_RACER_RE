@@ -13,11 +13,15 @@
 // swrRacer_PodData entry before every screen shows the panel.
 //
 void pod_model_names_install_hooks();// before init_hooks
+// The Mods > Pod Model Names panel: the on/off toggle ([pod_model_names] enabled in the INI).
+void pod_model_names_register_panel();
 
 // The text to draw for swrText_CreateTextEntry1's screenText; *maker: a manufacturer line to draw
-// under it (kPodMakerDy lower, in kPodMakerRGB, same alpha), or nullptr.
+// under it (in the header's font) at (x, y + kPodMakerDy), in kPodMakerRGB, with the header's
+// alpha; or nullptr.
 char* pod_model_names_filter(char* screenText, char** maker);
 // The dark yellow of the stats panel's frame lines (the colour swrRace_VehicleStatisticsSubMenu
 // sets on them).
 constexpr int kPodMakerRGB[3] = {163, 190, 17};
-constexpr int kPodMakerDy = 11;
+// Below the header: its glyphs are about 5.5 high.
+constexpr int kPodMakerDy = 7;
