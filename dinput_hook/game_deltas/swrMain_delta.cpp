@@ -25,6 +25,7 @@ bool swr_fixedTimestep = false;
 float swr_fixedTimestepHz = 60.0f;
 int swr_fixedTimestep_lastSteps = 0;
 bool swr_fixedTimestepSplitRng = true;
+bool swr_fixedTimestepRenderTextureAnims = true;
 unsigned int swr_fixedTimestep_ticks = 0;
 int swr_fixedTimestep_physRandState = 0;
 int swr_fixedTimestep_physDrawsLastFrame = 0;
@@ -117,7 +118,126 @@ float* procButtons() {
     return &swrRace_PitchInput + 1;
 }
 
+// Pod texture scrolls. The game scrolls two pod effects itself, through
+// swrModel_MeshMaterialSetTextureUVOffset (0x0044FC00), from the per-tick pod update:
+//  - the nozzle flames (swrRace_UpdateEngineExhaust): a fixed 0.11 texture widths per call, so they
+//    spin at the sim rate;
+//  - the binder beam (swrRace_PoddAnimateVariousThings): rate * dt, but the offset is whole texels,
+//    so each call's fraction is dropped and the speed is quantized by the tick length.
+// While engaged (and the texture option is on), those calls are held back during ticks and replayed
+// once per render frame instead: the flames exactly as vanilla does per frame, the binder at its
+// rate over the real frame time with the sub-texel remainder carried over.
+bool s_inSimTick = false;
+
+enum PodScrollKind { kPodScrollFlame, kPodScrollBinder };
+
+struct PodScroll {
+    swrModel_MeshMaterial *mat;
+    PodScrollKind kind;
+    float u, v;          // flame: the per-call step; binder: texture widths / heights per second
+    float fracU, fracV;  // binder: texels not yet applied
+    bool seenThisTick;
+};
+
+constexpr int kMaxPodScrolls = 128;
+PodScroll s_podScrolls[kMaxPodScrolls];
+int s_numPodScrolls = 0;
+bool s_podScrollsFresh = false;// a tick this frame has started a new list
+
+// Return addresses of the calls from the game's pod update.
+bool pod_scroll_site(uintptr_t ret, PodScrollKind *kind) {
+    switch (ret) {
+        case 0x0046F829:// swrRace_UpdateEngineExhaust, right engine
+        case 0x0046F945:// left engine
+            *kind = kPodScrollFlame;
+            return true;
+        case 0x004722A6:// swrRace_PoddAnimateVariousThings, binder
+        case 0x0047230C:
+            *kind = kPodScrollBinder;
+            return true;
+        default:
+            return false;
+    }
+}
+
+void record_pod_scroll(swrModel_MeshMaterial *mat, PodScrollKind kind, float u, float v) {
+    if (!s_podScrollsFresh) {
+        // First held call of this frame's ticks: forget materials last frame's ticks did not touch
+        // (pods out of range), keep the rest (and their remainders).
+        int n = 0;
+        for (int i = 0; i < s_numPodScrolls; i++)
+            if (s_podScrolls[i].seenThisTick)
+                s_podScrolls[n++] = s_podScrolls[i];
+        s_numPodScrolls = n;
+        for (int i = 0; i < n; i++)
+            s_podScrolls[i].seenThisTick = false;
+        s_podScrollsFresh = true;
+    }
+    if (kind == kPodScrollBinder) {
+        const double dt = swrRace_deltaTimeSecs;
+        if (!(dt > 0.0))
+            return;
+        u = (float) (u / dt);
+        v = (float) (v / dt);
+    }
+    for (int i = 0; i < s_numPodScrolls; i++) {
+        PodScroll &s = s_podScrolls[i];
+        if (s.mat == mat && s.kind == kind) {
+            s.u = u;
+            s.v = v;
+            s.seenThisTick = true;
+            return;
+        }
+    }
+    if (s_numPodScrolls < kMaxPodScrolls)
+        s_podScrolls[s_numPodScrolls++] = PodScroll{mat, kind, u, v, 0.0f, 0.0f, true};
+}
+
+// swrModel_MeshMaterialSetTextureUVOffset with whole texel steps, wrapped the same way.
+void scroll_texels(swrModel_MeshMaterial *mat, int du, int dv) {
+    swrModel_MaterialTexture *tex = mat->material_texture;
+    mat->type = (decltype(mat->type)) (mat->type | 0x8000);
+    if (tex == nullptr)
+        return;
+    const int du_dv[2] = {du, dv};
+    for (int k = 0; k < 2; k++) {
+        const int res = tex->res[k];
+        if (res <= 0)
+            continue;
+        int o = mat->texture_offset[k] + du_dv[k] % res;
+        if (o > res)
+            o -= res;
+        if (o < 0)
+            o += res;
+        mat->texture_offset[k] = (int16_t) o;
+    }
+}
+
+typedef void(__cdecl *setUVOffset_t)(swrModel_MeshMaterial *, float, float);
+
+void advancePodScrolls(double frameSecs) {
+    for (int i = 0; i < s_numPodScrolls; i++) {
+        PodScroll &s = s_podScrolls[i];
+        if (s.kind == kPodScrollFlame) {
+            hook_call_original((setUVOffset_t) swrModel_MeshMaterialSetTextureUVOffset_ADDR, s.mat, s.u, s.v);
+            continue;
+        }
+        const swrModel_MaterialTexture *tex = s.mat->material_texture;
+        if (tex == nullptr)
+            continue;
+        const float tu = tex->res[0] * s.u * (float) frameSecs + s.fracU;
+        const float tv = tex->res[1] * s.v * (float) frameSecs + s.fracV;
+        const int du = (int) tu, dv = (int) tv;
+        s.fracU = tu - (float) du;
+        s.fracV = tv - (float) dv;
+        if (du != 0 || dv != 0)
+            scroll_texels(s.mat, du, dv);
+    }
+}
+
 void reset_fixed_step_state() {
+    s_numPodScrolls = 0;
+    s_podScrollsFresh = false;
     s_haveLast = false;
     s_accum = 0.0;
     s_haveTrueHeld = false;
@@ -185,6 +305,53 @@ void wrapLoopsLandingOnEnd() {
     }
 }
 
+// Texture animations: swrModel_UpdateAnimations steps every scene animation once per tick, and render
+// smoothing interpolates node poses only, so flipbooks and scrolling textures would advance at the
+// sim rate (choppy at a low Hz). They are cosmetic, so while engaged they are left out of the ticks
+// (flagged disabled around the call) and advanced once per render frame on the real frame time.
+constexpr uint32_t kAnimTypeTextureFlipbook = 0x2, kAnimTypeTextureScrollU = 0xB, kAnimTypeTextureScrollV = 0xC;
+
+bool is_texture_anim(const swrModel_Animation *anim) {
+    return anim->type == kAnimTypeTextureFlipbook || anim->type == kAnimTypeTextureScrollU ||
+           anim->type == kAnimTypeTextureScrollV;
+}
+
+bool is_live_anim(const swrModel_Animation *anim) {
+    return anim != nullptr && (anim->flags & ANIMATION_ENABLED) != 0 && (anim->flags & ANIMATION_DISABLED) == 0;
+}
+
+// Flags the live texture animations disabled (to keep them out of a tick); returns how many.
+int hideTextureAnims(swrModel_Animation **hidden, int cap) {
+    int n = 0;
+    for (int i = 0; i < swrScene_animations_count && n < cap; i++) {
+        swrModel_Animation *anim = swrScene_animations[i];
+        if (!is_live_anim(anim) || !is_texture_anim(anim))
+            continue;
+        anim->flags = (swrModel_AnimationFlags) (anim->flags | ANIMATION_DISABLED);
+        hidden[n++] = anim;
+    }
+    return n;
+}
+
+// What swrModel_UpdateAnimations does for one texture animation, with this frame's real time.
+void advanceTextureAnims(double frameSecs) {
+    typedef void(__cdecl * anim_fn_t)(swrModel_Animation *);
+    typedef void(__cdecl * scroll_fn_t)(swrModel_Animation *, int);
+    const double savedDt = swrRace_deltaTimeSecs;
+    swrRace_deltaTimeSecs = frameSecs;
+    for (int i = 0; i < swrScene_animations_count; i++) {
+        swrModel_Animation *anim = swrScene_animations[i];
+        if (!is_live_anim(anim) || !is_texture_anim(anim))
+            continue;
+        ((anim_fn_t) swrModel_AnimationUpdateTime_ADDR)(anim);
+        if (anim->type == kAnimTypeTextureFlipbook)
+            ((anim_fn_t) swrModel_UpdateTextureFlipbookAnimation_ADDR)(anim);
+        else
+            ((scroll_fn_t) swrModel_UpdateTextureScrollAnimation_ADDR)(anim, anim->type == kAnimTypeTextureScrollV ? 1 : 0);
+    }
+    swrRace_deltaTimeSecs = savedDt;
+}
+
 void runWorldSimTick(bool firstTick) {
     smoothing_tick_begin();
     ((void_fn_t) resetOverlayDrawQueues_ADDR)();
@@ -198,12 +365,18 @@ void runWorldSimTick(bool firstTick) {
     }
     for (int i = 0; i < kNumProcButtons; i++)
         btn[i] = firstTick ? s_btnLatch[i] : s_btnTrue[i];
+    swrModel_Animation *hidden[512];
+    const int numHidden = swr_fixedTimestepRenderTextureAnims ? hideTextureAnims(hidden, 512) : 0;
     ((void_fn_t) swrModel_UpdateAnimations_ADDR)();
     wrapLoopsLandingOnEnd();
+    for (int i = 0; i < numHidden; i++)
+        hidden[i]->flags = (swrModel_AnimationFlags) (hidden[i]->flags & ~ANIMATION_DISABLED);
+    s_inSimTick = true;
     ((void_fn_t) swrEvent_CallAllF0_ADDR)();
     ((void_fn_t) swrEvent_CallAllF1_ADDR)();
     ((void_fn_t) swrEvent_CallAllF2_ADDR)();
     ((void_fn_t) swrEvent_CallAllF3_ADDR)();
+    s_inSimTick = false;
 }
 // swrObjJdge_F0's state machine (flag & 0xf): countdown and racing are the only states the world
 // sim should tick in. swrRace_resultsScreenActive stays set through the quit transition into the
@@ -234,6 +407,16 @@ bool is_actively_driving() {
            swrRace_resultsScreenActive != 0 && race_is_running();
 }
 }// namespace
+
+void __cdecl swrModel_MeshMaterialSetTextureUVOffset_delta(swrModel_MeshMaterial *mat, float u, float v) {
+    PodScrollKind kind;
+    if (s_inSimTick && swr_fixedTimestepRenderTextureAnims && mat != nullptr &&
+        pod_scroll_site((uintptr_t) __builtin_return_address(0), &kind)) {
+        record_pod_scroll(mat, kind, u, v);
+        return;
+    }
+    hook_call_original((setUVOffset_t) swrModel_MeshMaterialSetTextureUVOffset_ADDR, mat, u, v);
+}
 
 void __cdecl swrMain_RunFrame_delta(short flags, short phase) {
     // The display pose lives from the camera update in phase 1 to the end of phase 2; a sim phase
@@ -374,6 +557,14 @@ void __cdecl swrMain_RunFrame_delta(short flags, short phase) {
             swrTextEntries1Count = s_savedTextEntries1Count;
             swrTextEntries2Count = s_savedTextEntries2Count;
         }
+
+        if (stillDriving && swr_fixedTimestepRenderTextureAnims) {
+            advanceTextureAnims(wall);
+            advancePodScrolls(wall);
+        } else {
+            s_numPodScrolls = 0;
+        }
+        s_podScrollsFresh = false;
 
         // Cameras are copied out of cMan from the true tick poses; the display poses (racers, then
         // the cameras themselves) are swapped in after, for render only.

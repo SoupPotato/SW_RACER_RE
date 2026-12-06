@@ -9,6 +9,9 @@ extern float swr_fixedTimestepHz;       // fixed simulation rate in Hz (timestep
 extern int swr_fixedTimestep_lastSteps; // sim sub-steps taken last render frame (live readout)
 
 extern bool swr_fixedTimestepSplitRng;// separate cosmetic RNG stream while engaged (default on)
+// Texture animations (flipbooks, scrolling textures) advance per render frame on real time instead
+// of per sim tick, so they stay smooth at a low sim rate (default on).
+extern bool swr_fixedTimestepRenderTextureAnims;
 
 // Physics/cosmetic RNG split readout (only while engaged); draw counts read -1 past 4096.
 extern unsigned int swr_fixedTimestep_ticks;// sim ticks run since startup
@@ -18,3 +21,8 @@ extern int swr_fixedTimestep_cosDrawsLastFrame; // cosmetic draws between the la
 
 // Hook for swrMain_RunFrame (0x00445980); passes straight through unless engaged.
 void __cdecl swrMain_RunFrame_delta(short flags, short phase);
+
+// Hook for swrModel_MeshMaterialSetTextureUVOffset (0x0044FC00): while engaged, holds back the pod's
+// nozzle-flame and binder scrolls during ticks so they are replayed per render frame instead.
+struct swrModel_MeshMaterial;
+void __cdecl swrModel_MeshMaterialSetTextureUVOffset_delta(swrModel_MeshMaterial *mat, float u, float v);

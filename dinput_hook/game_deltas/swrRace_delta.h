@@ -36,13 +36,6 @@ void playASound_delta(int sound_id, short priority, float volume, float pitch, i
 // starves the player's trail. Replaces swrObjToss_AddDustKickModelsToScene (hooked by address).
 void swrObjToss_AddDustKickModelsToScene_delta();
 
-// Time-correct traction: re-scales swrRace_ApplyTraction's per-step slide blend so sliding decays
-// at the same rate per second at any sim rate (identical to vanilla at the reference rate).
-// Hooks swrRace_ApplyTraction by address.
-extern bool swrRace_tractionDtCorrect;
-extern float swrRace_tractionReferenceHz;
-void swrRace_ApplyTraction_delta(swrRace* player, float b, rdVector3* c, rdVector3* d);
-
 // True for the delta-owned dust-kick wrapper nodes (lets the renderer hide the stock dust when
 // Pod FX particle dust replaces it).
 bool swrRace_IsDustKickNode(const swrModel_Node* node);

@@ -3779,6 +3779,10 @@ extern "C" void init_renderer_hooks() {
 
     hook_function("swrMain_RunFrame", (uint32_t) swrMain_RunFrame_ADDR,
                   (uint8_t *) swrMain_RunFrame_delta);
+    // Fixed timestep: pod nozzle-flame / binder scrolls per render frame, not per sim tick.
+    hook_function("swrModel_MeshMaterialSetTextureUVOffset",
+                  (uint32_t) swrModel_MeshMaterialSetTextureUVOffset_ADDR,
+                  (uint8_t *) swrModel_MeshMaterialSetTextureUVOffset_delta);
 
     // Multiplayer "disable pod collision": when the local player turns it on, skip pod-to-pod
     // collision resolution for their pod so they pass through other racers. Hooked by address (not
@@ -3806,9 +3810,6 @@ extern "C" void init_renderer_hooks() {
                   (uint8_t *) swrRace_UpdatePlayerControl_delta);
     // "Tilt at any speed" cheat: bypass swrRace_Tilt's low-speed bank gate for the local pod.
     hook_function("swrRace_Tilt", (uint32_t) swrRace_Tilt_ADDR, (uint8_t *) swrRace_Tilt_delta);
-    // Time-correct traction (slide decay per second, not per physics step).
-    hook_function("swrRace_ApplyTraction", (uint32_t) swrRace_ApplyTraction_ADDR,
-                  (uint8_t *) swrRace_ApplyTraction_delta);
     // Movie pod motion: cockpit cable sway + independent engine banking (visual only).
     hook_function("swrRace_PoddAnimateEngines", (uint32_t) swrRace_PoddAnimateEngines_ADDR,
                   (uint8_t *) swrRace_PoddAnimateEngines_delta);
