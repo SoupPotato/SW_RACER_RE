@@ -59,23 +59,24 @@ struct ShadowCasterTexture {
 // role: 0 = shadow caster; 1 = pod exhaust/glow (no shadow; drawn into the screen mask so the shadow
 // pass gives those pixels a fixed "exhaust tint" instead of real shadow); 2 = energy binder (no
 // shadow; masked -- weighted by its texture -- so the shadow / lighting pass leaves it untouched).
-void shadows_add_caster(const swrModel_Mesh* mesh, const rdMatrix44& model_matrix,
-                        const std::vector<ShadowCasterVertex>* fresh,
-                        void (*reparse)(const rdMatrix44&, const swrModel_Mesh*, std::vector<ShadowCasterVertex>&),
-                        const ShadowCasterTexture& texture, int role = 0);
+void shadows_add_caster(const swrModel_Mesh *mesh, const rdMatrix44 &model_matrix,
+                        const std::vector<ShadowCasterVertex> *fresh,
+                        void (*reparse)(const rdMatrix44 &, const swrModel_Mesh *,
+                                        std::vector<ShadowCasterVertex> &),
+                        const ShadowCasterTexture &texture, int role = 0);
 
 // After the scene is drawn into `scene_fbo` (multisampled colour + DEPTH_COMPONENT32 depth,
 // width x height): render the shadow map and darken the shadowed pixels in place.
-void shadows_render(const rdMatrix44& proj, const rdMatrix44& view, unsigned int scene_fbo, int width,
-                    int height);
+void shadows_render(const rdMatrix44 &proj, const rdMatrix44 &view, unsigned int scene_fbo,
+                    int width, int height);
 
 // The camera actually used to draw the last race frame (from the inverse of the renderer's view
 // matrix), recorded every in-race frame whether or not shadows are on. Used by game-thread code
 // that needs the listener / viewer position (e.g. positional custom sounds). Returns false if no
 // race frame has been drawn in the last half second.
-void camera_record(const rdMatrix44& view);
-bool camera_get(rdVector3* pos, rdVector3* right);
-bool camera_get_velocity(rdVector3* vel);// smoothed, world units per second
+void camera_record(const rdMatrix44 &view);
+bool camera_get(rdVector3 *pos, rdVector3 *right);
+bool camera_get_velocity(rdVector3 *vel);// smoothed, world units per second
 
 // Drop cached caster geometry (track load: model memory is reused).
 void shadows_clear_cache();

@@ -26,7 +26,7 @@
 #include "../config.h"
 
 extern "C" {
-extern FILE* hook_log;
+extern FILE *hook_log;
 }
 
 namespace {
@@ -40,7 +40,7 @@ namespace {
     std::mutex g_status_mutex;
     std::string g_status;
 
-    void set_status(const std::string& s) {
+    void set_status(const std::string &s) {
         std::lock_guard<std::mutex> lock(g_status_mutex);
         g_status = s;
     }
@@ -52,18 +52,18 @@ namespace {
     };
 
     std::string lower(std::string s) {
-        for (char& c: s)
+        for (char &c: s)
             if (c >= 'A' && c <= 'Z')
                 c = (char) (c - 'A' + 'a');
         return s;
     }
 
-    std::string url_decode(const std::string& s) {
+    std::string url_decode(const std::string &s) {
         std::string out;
         for (size_t i = 0; i < s.size(); i++) {
             if (s[i] == '%' && i + 2 < s.size()) {
                 const char hex[3] = {s[i + 1], s[i + 2], 0};
-                char* end = nullptr;
+                char *end = nullptr;
                 const long v = strtol(hex, &end, 16);
                 if (end == hex + 2) {
                     out += (char) v;
@@ -76,7 +76,7 @@ namespace {
         return out;
     }
 
-    std::string query_param(const std::string& query, const char* name) {
+    std::string query_param(const std::string &query, const char *name) {
         const std::string key = std::string(name) + "=";
         size_t at = 0;
         while (at <= query.size()) {
@@ -88,7 +88,7 @@ namespace {
         return {};
     }
 
-    bool recv_request(SOCKET s, Request& rq) {
+    bool recv_request(SOCKET s, Request &rq) {
         std::string buf;
         char tmp[16 * 1024];
         size_t header_end;
@@ -142,7 +142,7 @@ namespace {
         return true;
     }
 
-    void send_all(SOCKET s, const char* data, size_t size) {
+    void send_all(SOCKET s, const char *data, size_t size) {
         while (size > 0) {
             const int n = send(s, data, (int) std::min<size_t>(size, 1 << 20), 0);
             if (n <= 0)
@@ -152,10 +152,13 @@ namespace {
         }
     }
 
-    void respond(SOCKET s, int code, const char* type, const std::string& body) {
-        const char* reason = code == 200 ? "OK" : code == 400 ? "Bad Request" : code == 403 ? "Forbidden"
-                                                : code == 404 ? "Not Found" : code == 405 ? "Method Not Allowed"
-                                                                                       : "Internal Server Error";
+    void respond(SOCKET s, int code, const char *type, const std::string &body) {
+        const char *reason = code == 200   ? "OK"
+                             : code == 400 ? "Bad Request"
+                             : code == 403 ? "Forbidden"
+                             : code == 404 ? "Not Found"
+                             : code == 405 ? "Method Not Allowed"
+                                           : "Internal Server Error";
         char head[512];
         const int n = snprintf(head, sizeof(head),
                                "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\n"
@@ -166,12 +169,12 @@ namespace {
         send_all(s, body.data(), body.size());
     }
 
-    std::string utf8(const std::filesystem::path& p) {
+    std::string utf8(const std::filesystem::path &p) {
         const auto s = p.u8string();
         return std::string(s.begin(), s.end());
     }
 
-    std::string json_string(const std::string& s) {
+    std::string json_string(const std::string &s) {
         std::string out = "\"";
         for (const char c: s) {
             if (c == '"' || c == '\\')
@@ -187,19 +190,20 @@ namespace {
     }
 
     // A pod or model name: letters, digits, '_' and '-' only, then the extension.
-    bool plain_name(const std::string& name, const char* ext) {
+    bool plain_name(const std::string &name, const char *ext) {
         const size_t ext_len = strlen(ext);
         if (name.size() <= ext_len || name.compare(name.size() - ext_len, ext_len, ext) != 0)
             return false;
         for (size_t i = 0; i < name.size() - ext_len; i++) {
             const char c = name[i];
-            if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-'))
+            if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+                  c == '_' || c == '-'))
                 return false;
         }
         return true;
     }
 
-    bool digits_name(const std::string& name, const char* ext) {
+    bool digits_name(const std::string &name, const char *ext) {
         if (!plain_name(name, ext))
             return false;
         for (size_t i = 0; i < name.size() - strlen(ext); i++)
@@ -209,7 +213,7 @@ namespace {
     }
 
     // Where a built file goes in the workspace, or nothing if it isn't one the editor writes.
-    std::optional<std::filesystem::path> install_path(const std::string& rel) {
+    std::optional<std::filesystem::path> install_path(const std::string &rel) {
         std::vector<std::string> parts;
         size_t at = 0;
         while (at <= rel.size()) {
@@ -217,18 +221,19 @@ namespace {
             parts.push_back(rel.substr(at, end - at));
             at = end + 1;
         }
-        const std::filesystem::path& ws = pod_workspace();
+        const std::filesystem::path &ws = pod_workspace();
         if (parts.size() == 2 && parts[0] == "replacement_models" &&
             (digits_name(parts[1], ".bin") || digits_name(parts[1], ".hash")))
             return ws / L"replacement_models" / parts[1];
         if (parts.size() == 2 && parts[0] == "pod_edits" && plain_name(parts[1], ".json"))
             return ws / L"pod_edits" / parts[1];
-        if (parts.size() == 3 && parts[0] == "pod_edits" && parts[1] == "source" && plain_name(parts[2], ".json"))
+        if (parts.size() == 3 && parts[0] == "pod_edits" && parts[1] == "source" &&
+            plain_name(parts[2], ".json"))
             return ws / L"pod_edits" / L"source" / parts[2];
         return std::nullopt;
     }
 
-    bool write_file(const std::filesystem::path& dst, const std::string& data) {
+    bool write_file(const std::filesystem::path &dst, const std::string &data) {
         std::error_code ec;
         std::filesystem::create_directories(dst.parent_path(), ec);
         std::filesystem::path tmp = dst;
@@ -245,7 +250,7 @@ namespace {
         return MoveFileExW(tmp.c_str(), dst.c_str(), MOVEFILE_REPLACE_EXISTING) != 0;
     }
 
-    bool read_file(const std::filesystem::path& p, std::string& out) {
+    bool read_file(const std::filesystem::path &p, std::string &out) {
         std::ifstream f(p, std::ios::binary);
         if (!f)
             return false;
@@ -253,7 +258,7 @@ namespace {
         return true;
     }
 
-    const char* content_type(const std::string& name) {
+    const char *content_type(const std::string &name) {
         if (name.size() > 5 && name.compare(name.size() - 5, 5, ".html") == 0)
             return "text/html; charset=utf-8";
         if (name.size() > 3 && name.compare(name.size() - 3, 3, ".js") == 0)
@@ -262,7 +267,7 @@ namespace {
     }
 
     // The request came from the page this server handed out (see pod_editor_server.h).
-    bool own_host(const Request& rq) {
+    bool own_host(const Request &rq) {
         const auto it = rq.headers.find("host");
         if (it == rq.headers.end())
             return false;
@@ -270,7 +275,7 @@ namespace {
         return it->second == "127.0.0.1:" + port || it->second == "localhost:" + port;
     }
 
-    bool own_page(const Request& rq) {
+    bool own_page(const Request &rq) {
         if (rq.headers.find("x-pod-editor") == rq.headers.end())
             return false;
         const auto it = rq.headers.find("origin");
@@ -295,9 +300,9 @@ namespace {
                 return;
             }
             const std::string name = rq.path == "/" ? "pod_editor.html" : rq.path.substr(1);
-            for (const auto& f: embedded_pod_editor::kFiles) {
+            for (const auto &f: embedded_pod_editor::kFiles) {
                 if (name == f.name) {
-                    respond(s, 200, content_type(name), std::string((const char*) f.data, f.size));
+                    respond(s, 200, content_type(name), std::string((const char *) f.data, f.size));
                     return;
                 }
             }
@@ -308,7 +313,7 @@ namespace {
             respond(s, 403, "text/plain", "only the editor page this game served can use the API");
             return;
         }
-        const std::filesystem::path& ws = pod_workspace();
+        const std::filesystem::path &ws = pod_workspace();
         if (ws.empty()) {
             respond(s, 500, "text/plain", "the mod has no pod editor workspace (see hook.log)");
             return;
@@ -332,7 +337,8 @@ namespace {
                 respond(s, 500, "text/plain", "can't write " + utf8(*dst));
                 return;
             }
-            fprintf(hook_log, "[PodEditorServer] wrote %ls (%zu bytes)\n", dst->c_str(), rq.body.size());
+            fprintf(hook_log, "[PodEditorServer] wrote %ls (%zu bytes)\n", dst->c_str(),
+                    rq.body.size());
             fflush(hook_log);
             set_status("Installed " + rel);
             respond(s, 200, "application/json", "{\"written\":" + json_string(utf8(*dst)) + "}");
@@ -360,8 +366,10 @@ namespace {
             // A connection per thread: browsers open idle spare connections that would hold up the rest.
             std::thread([c] {
                 const DWORD timeout_ms = 30000;
-                setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, (const char*) &timeout_ms, sizeof(timeout_ms));
-                setsockopt(c, SOL_SOCKET, SO_SNDTIMEO, (const char*) &timeout_ms, sizeof(timeout_ms));
+                setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, (const char *) &timeout_ms,
+                           sizeof(timeout_ms));
+                setsockopt(c, SOL_SOCKET, SO_SNDTIMEO, (const char *) &timeout_ms,
+                           sizeof(timeout_ms));
                 handle(c);
                 shutdown(c, SD_SEND);
                 closesocket(c);
@@ -391,14 +399,16 @@ void pod_editor_server_start() {
         if (s == INVALID_SOCKET)
             break;
         BOOL exclusive = TRUE;
-        setsockopt(s, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, (const char*) &exclusive, sizeof(exclusive));
+        setsockopt(s, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, (const char *) &exclusive,
+                   sizeof(exclusive));
         sockaddr_in addr{};
         addr.sin_family = AF_INET;
         addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);// this PC only
         addr.sin_port = htons((u_short) port);
-        if (bind(s, (const sockaddr*) &addr, sizeof(addr)) == 0 && listen(s, SOMAXCONN) == 0) {
+        if (bind(s, (const sockaddr *) &addr, sizeof(addr)) == 0 && listen(s, SOMAXCONN) == 0) {
             g_port = port;
-            fprintf(hook_log, "[PodEditorServer] the pod editor is at http://127.0.0.1:%d/\n", port);
+            fprintf(hook_log, "[PodEditorServer] the pod editor is at http://127.0.0.1:%d/\n",
+                    port);
             fflush(hook_log);
             std::thread(serve, s).detach();
             return;
@@ -416,7 +426,8 @@ std::string pod_editor_server_url() {
 
 std::filesystem::path pod_editor_dll_dir() {
     HMODULE self = nullptr;
-    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                                GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
                             (LPCWSTR) &pod_editor_dll_dir, &self))
         return {};
     std::wstring path(MAX_PATH, L'\0');

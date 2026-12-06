@@ -182,7 +182,8 @@ static GLuint g_reflective_texture_handle = 0;
 // across frames and needs no invalidation here.
 static bool g_mesh_gl_state_valid = false;
 static uint32_t g_last_render_mode = 0;
-static int g_last_render_mode_flags = -1;// set_render_mode also reads g_pod_shadow_depth/g_weather_terrain_depth
+static int g_last_render_mode_flags =
+    -1;// set_render_mode also reads g_pod_shadow_depth/g_weather_terrain_depth
 static GLuint g_last_program = 0;
 static GLuint g_last_texture = 0;
 static GLuint g_last_vao = 0;
@@ -375,7 +376,8 @@ static void stream_ring_end_frame() {
 // rendered, or -1 when the current mesh is not a curved cable. Set by debug_render_node when it
 // descends into a curved cable node and consumed by parse_display_list_commands below.
 static float g_active_cable_amplitude = -1.0f;
-static const swrModel_Node *g_active_cable_node = nullptr;// the cable node being drawn (for clearance)
+static const swrModel_Node *g_active_cable_node =
+    nullptr;// the cable node being drawn (for clearance)
 
 // Reflective materials (issue #206). The PC port stripped the G_TEXTURE_GEN bit and left no
 // reliable per-mesh material trace -- reflective meshes span several combiner/render-mode configs,
@@ -405,7 +407,9 @@ struct NozzleNodeTag {
     const swrRace *racer;
     int side;// 0 = right, 1 = left
     int kind;// 0 = exhaust, 1 = glow
-    bool operator<(const NozzleNodeTag &o) const { return node < o.node; }
+    bool operator<(const NozzleNodeTag &o) const {
+        return node < o.node;
+    }
 };
 static std::vector<NozzleNodeTag> g_pod_nozzle_nodes;
 static const NozzleNodeTag *g_active_nozzle_tag = nullptr;
@@ -434,7 +438,9 @@ struct BodyNodeTag {
     const swrModel_Node *node;
     const swrRace *racer;
     int part;
-    bool operator<(const BodyNodeTag &o) const { return node < o.node; }
+    bool operator<(const BodyNodeTag &o) const {
+        return node < o.node;
+    }
 };
 static std::vector<BodyNodeTag> g_pod_body_nodes;
 static const BodyNodeTag *g_active_body = nullptr;
@@ -449,7 +455,8 @@ struct CableObstacle {
     float lo[3], hi[3];
 };
 // Collected this traversal / used by the cables (the last complete set per racer).
-static std::unordered_map<const swrRace *, std::vector<CableObstacle>> g_cable_obstacles_cur, g_cable_obstacles;
+static std::unordered_map<const swrRace *, std::vector<CableObstacle>> g_cable_obstacles_cur,
+    g_cable_obstacles;
 
 using math_manipulation::invert_affine;
 using math_manipulation::xf_point;
@@ -479,7 +486,8 @@ static void record_cable_obstacle(const swrRace *racer, int part, const swrModel
     }
     // Skip what can't be part of the body (parked far-away parts, degenerate boxes).
     for (int j = 0; j < 3; j++)
-        if (!(o.hi[j] >= o.lo[j]) || o.hi[j] - o.lo[j] > 30.0f || std::fabs(o.lo[j] + o.hi[j]) * 0.5f > 30.0f)
+        if (!(o.hi[j] >= o.lo[j]) || o.hi[j] - o.lo[j] > 30.0f ||
+            std::fabs(o.lo[j] + o.hi[j]) * 0.5f > 30.0f)
             return;
     list.push_back(o);
 }
@@ -516,7 +524,8 @@ static bool cable_clearance(const swrModel_Node *cable, const std::vector<rdVect
     bool any = false;
     for (int pass = 0; pass < 4; pass++) {
         for (size_t r = 1; r + 1 < n; r++) {
-            rdVector3 q = {centres[r].x + push[r].x, centres[r].y + push[r].y, centres[r].z + push[r].z};
+            rdVector3 q = {centres[r].x + push[r].x, centres[r].y + push[r].y,
+                           centres[r].z + push[r].z};
             for (int fi = 0; fi < nf; fi++) {
                 const Frame &f = frames[fi];
                 const float m = margin / f.scale;
@@ -544,7 +553,8 @@ static bool cable_clearance(const swrModel_Node *cable, const std::vector<rdVect
                         continue;
                     // Out through the nearest face, in world units.
                     const rdVector4 &row = axis == 0 ? f.m.vA : axis == 1 ? f.m.vB : f.m.vC;
-                    const rdVector3 d = {row.x * best * dir, row.y * best * dir, row.z * best * dir};
+                    const rdVector3 d = {row.x * best * dir, row.y * best * dir,
+                                         row.z * best * dir};
                     push[r] = {push[r].x + d.x, push[r].y + d.y, push[r].z + d.z};
                     q = {q.x + d.x, q.y + d.y, q.z + d.z};
                     any = true;
@@ -596,16 +606,26 @@ static void rebuild_pod_shadow_nodes() {
                 g_pod_nozzle_nodes.push_back(
                     {entity->partNodes[part], entity, (part - 0x43) % 2, part >= 0x45 ? 1 : 0});
         }
-        const struct { int part, side, kind; } nozzle_parts[] = {
-            {0x2a, 0, 2}, {0x1c, 1, 2}, {0x2b, 0, 3}, {0x1d, 1, 3},
+        const struct {
+            int part, side, kind;
+        } nozzle_parts[] = {
+            {0x2a, 0, 2},
+            {0x1c, 1, 2},
+            {0x2b, 0, 3},
+            {0x1d, 1, 3},
             // kind 4: the energy-binder beam parts between the engines (partNodes 6..9). Only
             // tagged so the shadow pass can recognise their pixels; nozzle capture ignores them.
-            {6, 0, 4}, {7, 0, 4}, {8, 0, 4}, {9, 0, 4}};
+            {6, 0, 4},
+            {7, 0, 4},
+            {8, 0, 4},
+            {9, 0, 4}};
         for (const auto &np: nozzle_parts) {
             if (entity->partNodes[np.part] != nullptr)
-                g_pod_nozzle_nodes.push_back({entity->partNodes[np.part], entity, np.side, np.kind});
+                g_pod_nozzle_nodes.push_back(
+                    {entity->partNodes[np.part], entity, np.side, np.kind});
         }
-        if ((debug_parts || pod_edits_export_armed() || pod_edits_recording()) && (entity->flags0 & swrObjTest_FLAG0_LOCAL) != 0) {
+        if ((debug_parts || pod_edits_export_armed() || pod_edits_recording()) &&
+            (entity->flags0 & swrObjTest_FLAG0_LOCAL) != 0) {
             for (int part = 0; part <= 0x46; part++)
                 if (entity->partNodes[part] != nullptr)
                     g_debug_part_nodes.push_back({entity->partNodes[part], entity, part, 0});
@@ -709,7 +729,8 @@ static void generate_cable_tube(const rdMatrix44 &model_matrix, std::vector<Vert
     if (cable_clearance(g_active_cable_node, centres, push))
         for (int r = 0; r <= kSegs; r++)
             for (int c = 0; c < 3; c++)
-                ring[r][c].pos = {ring[r][c].pos.x + push[r].x, ring[r][c].pos.y + push[r].y, ring[r][c].pos.z + push[r].z};
+                ring[r][c].pos = {ring[r][c].pos.x + push[r].x, ring[r][c].pos.y + push[r].y,
+                                  ring[r][c].pos.z + push[r].z};
 
     // Segments x 3 prism edges x 2 triangles. End caps are omitted (they sit inside the
     // cockpit/engine). Rendered double-sided by the caller so winding doesn't matter.
@@ -800,7 +821,8 @@ void parse_display_list_commands(const rdMatrix44 &model_matrix, const swrModel_
             bone_matrix_ptr = &it->second;
     }
     const rdMatrix44 &bone_matrix = *bone_matrix_ptr;
-    if (mesh->vertex_base_offset > 0 && mesh->vertices != nullptr && mesh->num_vertices >= mesh->vertex_base_offset) {
+    if (mesh->vertex_base_offset > 0 && mesh->vertices != nullptr &&
+        mesh->num_vertices >= mesh->vertex_base_offset) {
         for (int i = 0; i < mesh->vertex_base_offset && i < (int) std::size(vertices); i++)
             vertices[i] = load_vertex(bone_matrix, mesh->vertices + i);
     }
@@ -994,9 +1016,10 @@ static void apply_pod_mesh_edit(std::vector<Vertex> &tris) {
     const rdMatrix44 &M = g_active_mesh_edit_matrix;
     const float t = pod_edits_time();
     for (const PodEditSpin &sp: e->spins) {
-        const rdVector3 c = {sp.pivot[0] * M.vA.x + sp.pivot[1] * M.vB.x + sp.pivot[2] * M.vC.x + M.vD.x,
-                             sp.pivot[0] * M.vA.y + sp.pivot[1] * M.vB.y + sp.pivot[2] * M.vC.y + M.vD.y,
-                             sp.pivot[0] * M.vA.z + sp.pivot[1] * M.vB.z + sp.pivot[2] * M.vC.z + M.vD.z};
+        const rdVector3 c = {
+            sp.pivot[0] * M.vA.x + sp.pivot[1] * M.vB.x + sp.pivot[2] * M.vC.x + M.vD.x,
+            sp.pivot[0] * M.vA.y + sp.pivot[1] * M.vB.y + sp.pivot[2] * M.vC.y + M.vD.y,
+            sp.pivot[0] * M.vA.z + sp.pivot[1] * M.vB.z + sp.pivot[2] * M.vC.z + M.vD.z};
         rdVector3 a = {sp.axis[0] * M.vA.x + sp.axis[1] * M.vB.x + sp.axis[2] * M.vC.x,
                        sp.axis[0] * M.vA.y + sp.axis[1] * M.vB.y + sp.axis[2] * M.vC.y,
                        sp.axis[0] * M.vA.z + sp.axis[1] * M.vB.z + sp.axis[2] * M.vC.z};
@@ -1005,23 +1028,27 @@ static void apply_pod_mesh_edit(std::vector<Vertex> &tris) {
             continue;
         a = {a.x / al, a.y / al, a.z / al};
         // Move after spinning: the offset is a direction in the mesh's frame.
-        const rdVector3 off = {sp.offset[0] * M.vA.x + sp.offset[1] * M.vB.x + sp.offset[2] * M.vC.x,
-                               sp.offset[0] * M.vA.y + sp.offset[1] * M.vB.y + sp.offset[2] * M.vC.y,
-                               sp.offset[0] * M.vA.z + sp.offset[1] * M.vB.z + sp.offset[2] * M.vC.z};
+        const rdVector3 off = {
+            sp.offset[0] * M.vA.x + sp.offset[1] * M.vB.x + sp.offset[2] * M.vC.x,
+            sp.offset[0] * M.vA.y + sp.offset[1] * M.vB.y + sp.offset[2] * M.vC.y,
+            sp.offset[0] * M.vA.z + sp.offset[1] * M.vB.z + sp.offset[2] * M.vC.z};
         const float ang = std::fmod(t * sp.rpm / 60.0f, 1.0f) * 6.2831853f;
         const float cs = std::cos(ang), sn = std::sin(ang);
         // Rodrigues: v' = v cos + (a x v) sin + a (a.v)(1 - cos)
         auto rot = [&](rdVector3 &v) {
             const float d = a.x * v.x + a.y * v.y + a.z * v.z;
-            const rdVector3 cr = {a.y * v.z - a.z * v.y, a.z * v.x - a.x * v.z, a.x * v.y - a.y * v.x};
-            v = {v.x * cs + cr.x * sn + a.x * d * (1.0f - cs), v.y * cs + cr.y * sn + a.y * d * (1.0f - cs),
+            const rdVector3 cr = {a.y * v.z - a.z * v.y, a.z * v.x - a.x * v.z,
+                                  a.x * v.y - a.y * v.x};
+            v = {v.x * cs + cr.x * sn + a.x * d * (1.0f - cs),
+                 v.y * cs + cr.y * sn + a.y * d * (1.0f - cs),
                  v.z * cs + cr.z * sn + a.z * d * (1.0f - cs)};
         };
         for (const PodEditRange &r: sp.tris)
             for (uint32_t tri = r.first; tri < r.first + r.count && tri < ntri; tri++)
                 for (int k = 0; k < 3; k++) {
                     Vertex &v = tris[tri * 3 + k];
-                    rdVector3 rel = {(v.pos.x - c.x) * sp.scale, (v.pos.y - c.y) * sp.scale, (v.pos.z - c.z) * sp.scale};
+                    rdVector3 rel = {(v.pos.x - c.x) * sp.scale, (v.pos.y - c.y) * sp.scale,
+                                     (v.pos.z - c.z) * sp.scale};
                     rot(rel);
                     v.pos = {c.x + rel.x + off.x, c.y + rel.y + off.y, c.z + rel.z + off.z};
                     if (g_active_mesh_edit_normals)
@@ -1039,7 +1066,8 @@ static void export_pod_mesh(const swrRace *racer, int part, const swrModel_Mesh 
                             const rdMatrix44 &model_matrix) {
     float su = 1.0f, sv = 1.0f, ou = 0.0f, ov = 0.0f;
     GLuint tex = 0;
-    const swrModel_MaterialTexture *mt = mesh->mesh_material ? mesh->mesh_material->material_texture : nullptr;
+    const swrModel_MaterialTexture *mt =
+        mesh->mesh_material ? mesh->mesh_material->material_texture : nullptr;
     if (mt && mt->loaded_material) {
         tex = GLuint(mt->loaded_material->aTextures->pD3DSrcTexture);
         const swrModel_MaterialTextureChild *spec0 = material_texture_spec(mt, 0);
@@ -1121,7 +1149,8 @@ static void texture_average_colour(GLuint tex, float out[3]) {
                 r += wt * px[i], g += wt * px[i + 1], b += wt * px[i + 2], wsum += wt;
             }
             if (wsum > 1e-6)
-                c = {(float) (r / wsum / 255.0), (float) (g / wsum / 255.0), (float) (b / wsum / 255.0)};
+                c = {(float) (r / wsum / 255.0), (float) (g / wsum / 255.0),
+                     (float) (b / wsum / 255.0)};
         }
         glBindTexture(GL_TEXTURE_2D, (GLuint) prev);
         it = cache.emplace(tex, c).first;
@@ -1151,7 +1180,8 @@ void debug_render_mesh(const swrModel_Mesh *mesh, int light_index, int num_enabl
     if (pod_edits_export_armed() && g_active_debug_part != nullptr && !g_preparsed_vertices)
         export_pod_mesh(g_active_debug_part->racer, g_active_debug_part->side, mesh, model_matrix);
     else if (g_active_debug_part != nullptr && !g_preparsed_vertices && pod_edits_recording())
-        pod_edits_record_mesh(g_active_debug_part->racer, g_active_debug_part->side, mesh, model_matrix);
+        pod_edits_record_mesh(g_active_debug_part->racer, g_active_debug_part->side, mesh,
+                              model_matrix);
     // Cable clearance: the pod's engines and cockpit, as the cables' obstacles.
     if (g_active_body != nullptr && !g_preparsed_vertices && pod_edits_cable_clearance() >= 0.0f)
         record_cable_obstacle(g_active_body->racer, g_active_body->part, mesh, model_matrix);
@@ -1212,19 +1242,23 @@ void debug_render_mesh(const swrModel_Mesh *mesh, int light_index, int num_enabl
             }
             double lo = 1e30, hi = -1e30;
             for (const Vertex &v: verts) {
-                const double t = (v.pos.x - c[0]) * dir[0] + (v.pos.y - c[1]) * dir[1] + (v.pos.z - c[2]) * dir[2];
+                const double t = (v.pos.x - c[0]) * dir[0] + (v.pos.y - c[1]) * dir[1] +
+                                 (v.pos.z - c[2]) * dir[2];
                 lo = std::min(lo, t);
                 hi = std::max(hi, t);
             }
             for (int k = 0; k < 2; k++) {
                 const double t = k ? hi : lo;
-                ends[k] = {(float) (c[0] + dir[0] * t), (float) (c[1] + dir[1] * t), (float) (c[2] + dir[2] * t)};
+                ends[k] = {(float) (c[0] + dir[0] * t), (float) (c[1] + dir[1] * t),
+                           (float) (c[2] + dir[2] * t)};
             }
         }
         // Colour: the material colour tinted by the texture's average colour (the beam's own pink /
         // orange / blue lives in its texture; the material colour is usually plain white).
         const swrModel_MaterialTexture *mt = mesh->mesh_material->material_texture;
-        const GLuint tex = (mt && mt->loaded_material) ? GLuint(mt->loaded_material->aTextures->pD3DSrcTexture) : 0;
+        const GLuint tex = (mt && mt->loaded_material)
+                               ? GLuint(mt->loaded_material->aTextures->pD3DSrcTexture)
+                               : 0;
         const bool stock_glow = tex != 0 && tex == gl_texture_from_texture_id((TEXID) 1411);
         float col[3] = {1.0f, 1.0f, 1.0f};
         if (tex != 0 && !stock_glow)
@@ -1313,7 +1347,8 @@ void debug_render_mesh(const swrModel_Mesh *mesh, int light_index, int num_enabl
             if (parsed) {
                 preparsed_first = (int) g_deferred_vertices.size();
                 preparsed_count = (int) parsed->size();
-                g_deferred_vertices.insert(g_deferred_vertices.end(), parsed->begin(), parsed->end());
+                g_deferred_vertices.insert(g_deferred_vertices.end(), parsed->begin(),
+                                           parsed->end());
             }
             const float cx = (mesh->aabb[0] + mesh->aabb[3]) * 0.5f;
             const float cy = (mesh->aabb[1] + mesh->aabb[4]) * 0.5f;
@@ -1321,10 +1356,10 @@ void debug_render_mesh(const swrModel_Mesh *mesh, int light_index, int num_enabl
             rdMatrix44 mv;
             rdMatrix_Multiply44(&mv, &model_matrix, &view_matrix);
             const float view_z = cx * mv.vA.z + cy * mv.vB.z + cz * mv.vC.z + mv.vD.z;
-            (emissive ? g_deferred_after_shadows : g_deferred_translucent).push_back(
-                {mesh, light_index, num_enabled_lights, mirrored, proj_matrix, view_matrix,
-                 model_matrix, model_id, g_weather_terrain_depth, -view_z, preparsed_first,
-                 preparsed_count});
+            (emissive ? g_deferred_after_shadows : g_deferred_translucent)
+                .push_back({mesh, light_index, num_enabled_lights, mirrored, proj_matrix,
+                            view_matrix, model_matrix, model_id, g_weather_terrain_depth, -view_z,
+                            preparsed_first, preparsed_count});
             // The exhaust glow quads (kind 1: the engine glow, kind 2: the per-nozzle glows) get
             // soft depth: no hard cut where they meet the engine, and not seen through it.
             if (emissive && (g_active_nozzle_tag->kind == 1 || g_active_nozzle_tag->kind == 2))
@@ -1434,8 +1469,7 @@ void debug_render_mesh(const swrModel_Mesh *mesh, int light_index, int num_enabl
     // texture-object state the UI path may have flipped on a shared texture between traversals,
     // so they're shadowed per handle and the shadow is cleared on invalidation.
     TexParamShadow &tex_params = g_tex_param_shadow[current_texture_handle];
-    const GLint mag_filter =
-        imgui_state.tex_mag_filter == TEX_MAG_POINT ? GL_NEAREST : GL_LINEAR;
+    const GLint mag_filter = imgui_state.tex_mag_filter == TEX_MAG_POINT ? GL_NEAREST : GL_LINEAR;
     if (tex_params.mag_filter != mag_filter) {
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, mag_filter);
         tex_params.mag_filter = mag_filter;
@@ -1552,7 +1586,8 @@ void debug_render_mesh(const swrModel_Mesh *mesh, int light_index, int num_enabl
             glUniform1i(shader.soft_depth_tex_pos, 7);
             glUniform2f(shader.soft_proj_pos, proj_matrix.vC.z, proj_matrix.vD.z);
             glUniform1f(shader.soft_range_pos, 0.8f);
-            glUniform1f(shader.soft_bias_pos, 1.2f);// the nozzle recess: the exhaust face doesn't hide it
+            glUniform1f(shader.soft_bias_pos,
+                        1.2f);// the nozzle recess: the exhaust face doesn't hide it
         }
     }
 
@@ -1652,8 +1687,9 @@ void debug_render_mesh(const swrModel_Mesh *mesh, int light_index, int num_enabl
     // mesh's matrix, which can change while the mesh's own matrix doesn't (a still forearm under a moving
     // upper arm), and a cache keyed on its own matrix would keep the bone's old place -- a sliver of a
     // triangle stretched toward wherever the bone was when the cache was filled.
-    const bool cacheable = imgui_state.cache_meshes && g_active_cable_amplitude < 0.0f && g_active_mesh_edit == nullptr &&
-                           g_active_debris <= 0.0f && mesh->vertex_base_offset == 0;
+    const bool cacheable = imgui_state.cache_meshes && g_active_cable_amplitude < 0.0f &&
+                           g_active_mesh_edit == nullptr && g_active_debris <= 0.0f &&
+                           mesh->vertex_base_offset == 0;
     const bool can_stream = imgui_state.stream_dynamic_meshes && stream_ring_available();
     if (cacheable) {
         CachedMeshGeometry &cached = g_mesh_geometry_cache[mesh];
@@ -1737,19 +1773,21 @@ void debug_render_mesh(const swrModel_Mesh *mesh, int light_index, int num_enabl
         if (parsed_this_draw) {
             fresh.resize(triangles.size());
             for (size_t i = 0; i < triangles.size(); i++)
-                fresh[i] = {triangles[i].pos, (float) (int16_t) triangles[i].tu, (float) (int16_t) triangles[i].tv};
+                fresh[i] = {triangles[i].pos, (float) (int16_t) triangles[i].tu,
+                            (float) (int16_t) triangles[i].tv};
         }
-        const ShadowCasterTexture caster_tex = {current_texture_handle, uv_scale_x, uv_scale_y, uv_offset_x,
-                                                uv_offset_y};
-        shadows_add_caster(mesh, model_matrix, parsed_this_draw ? &fresh : nullptr,
-                           [](const rdMatrix44 &m, const swrModel_Mesh *me, std::vector<ShadowCasterVertex> &out) {
-                               static std::vector<Vertex> tmp;
-                               parse_display_list_commands(m, me, tmp);
-                               out.resize(tmp.size());
-                               for (size_t i = 0; i < tmp.size(); i++)
-                                   out[i] = {tmp[i].pos, (float) (int16_t) tmp[i].tu, (float) (int16_t) tmp[i].tv};
-                           },
-                           caster_tex, role);
+        const ShadowCasterTexture caster_tex = {current_texture_handle, uv_scale_x, uv_scale_y,
+                                                uv_offset_x, uv_offset_y};
+        shadows_add_caster(
+            mesh, model_matrix, parsed_this_draw ? &fresh : nullptr,
+            [](const rdMatrix44 &m, const swrModel_Mesh *me, std::vector<ShadowCasterVertex> &out) {
+                static std::vector<Vertex> tmp;
+                parse_display_list_commands(m, me, tmp);
+                out.resize(tmp.size());
+                for (size_t i = 0; i < tmp.size(); i++)
+                    out[i] = {tmp[i].pos, (float) (int16_t) tmp[i].tu, (float) (int16_t) tmp[i].tv};
+            },
+            caster_tex, role);
     }
 
     if (imgui_state.HD_replacement && !environment_models_drawn &&
@@ -1833,7 +1871,9 @@ void debug_render_node(const swrViewport &current_vp, const swrModel_Node *node,
         return;
     g_trav_stack.push_back(node);
     struct PopTrav {
-        ~PopTrav() { g_trav_stack.pop_back(); }
+        ~PopTrav() {
+            g_trav_stack.pop_back();
+        }
     } pop_trav;
     const bool wreck_forced = !g_wreck_force.empty() && g_wreck_force.count(node) != 0;
 
@@ -1905,12 +1945,11 @@ void debug_render_node(const swrViewport &current_vp, const swrModel_Node *node,
         // instead of stamping the single global currentPlayer_Test. This is the fix for the "pile of
         // pods riding the player". Null in the hangar / for part-LOD AI -> legacy node-path draw.
         swrRace *pod_owner = find_entity_for_node(node);
-        const bool replaced =
-            pod_owner != nullptr
-                ? try_replace_pod_entity(node_model_id.value(), pod_owner, proj_mat, view_mat,
-                                         envInfos, false)
-                : try_replace_pod(node_model_id.value(), proj_mat, view_mat, model_mat, envInfos,
-                                  false);
+        const bool replaced = pod_owner != nullptr
+                                  ? try_replace_pod_entity(node_model_id.value(), pod_owner,
+                                                           proj_mat, view_mat, envInfos, false)
+                                  : try_replace_pod(node_model_id.value(), proj_mat, view_mat,
+                                                    model_mat, envInfos, false);
         if (replaced && !imgui_state.show_original_and_replacements) {
             return;
         }
@@ -2052,8 +2091,9 @@ void debug_render_node(const swrViewport &current_vp, const swrModel_Node *node,
             // On a blown-apart pod's path: walk the child(ren) leading to its debris whatever is selected.
             for (int i = 0; i < node->num_children; i++)
                 if (i != child && child != -1 && g_wreck_force.count(node->children.nodes[i]))
-                    debug_render_node(current_vp, node->children.nodes[i], light_index, num_enabled_lights,
-                                      mirrored, *subtree_proj_mat, view_mat, model_mat);
+                    debug_render_node(current_vp, node->children.nodes[i], light_index,
+                                      num_enabled_lights, mirrored, *subtree_proj_mat, view_mat,
+                                      model_mat);
         }
         switch (child) {
             case -2:
@@ -2386,8 +2426,8 @@ void swrViewport_Render_Hook(int x) {
     // sets rdCache_currentZNear = frustum->zNear), and it is effectively constant. The live draw
     // distance is only tracked on the viewport; the static rdCamera frustum zFar (15 at init) is
     // never updated to it, so far must be read from vp, not the frustum.
-    float projC = -1.0f;      // vC.z (infinite far)
-    float projD = -2.0f * n;  // vD.z
+    float projC = -1.0f;    // vC.z (infinite far)
+    float projD = -2.0f * n;// vD.z
     if (imgui_state.console_far_clip) {
         const float far_dist = vp.far_clipping * imgui_state.console_far_scale;
         if (far_dist > n) {// guard against an unset/degenerate viewport far clip (menus etc.)
@@ -2487,7 +2527,8 @@ void swrViewport_Render_Hook(int x) {
     // Baked spinning parts (pod model animations) run only during races. The race manager ('Jdge')
     // exists only while a race runs; currentPlayer_Test is set at the first race and never cleared,
     // so it would keep them spinning on the racer-select screen and in the hangar afterwards.
-    pod_edits_animations_frame(swrEvent_GetItem('Jdge', 0) != nullptr && (uint32_t) root_node == (uint32_t) &someRootNode);
+    pod_edits_animations_frame(swrEvent_GetItem('Jdge', 0) != nullptr &&
+                               (uint32_t) root_node == (uint32_t) &someRootNode);
     pod_edits_layout_frame();
     if (currentPlayer_Test != nullptr) {
         rebuild_pod_node_owners();
@@ -2556,7 +2597,8 @@ void swrViewport_Render_Hook(int x) {
     if ((uint32_t) root_node == (uint32_t) &someRootNode)
         camera_record(view_mat_corrected);// listener position for positional custom sounds
     if (default_framebuffer != 0 && (uint32_t) root_node == (uint32_t) &someRootNode)
-        shadows_render(proj_mat, view_mat_corrected, default_framebuffer, scene_width, scene_height);
+        shadows_render(proj_mat, view_mat_corrected, default_framebuffer, scene_width,
+                       scene_height);
 
     // Energy binders on top of the shadowed / lit scene (see g_deferred_after_shadows).
     if (!g_deferred_after_shadows.empty()) {
@@ -2580,10 +2622,10 @@ void swrViewport_Render_Hook(int x) {
         glBindFramebuffer(GL_READ_FRAMEBUFFER, g_scale_resolve_fbo);
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
         // Depth can only blit with GL_NEAREST; the overlays after this depth-test against it.
-        glBlitFramebuffer(0, 0, scene_width, scene_height, 0, 0, width, height,
-                          GL_COLOR_BUFFER_BIT, GL_LINEAR);
-        glBlitFramebuffer(0, 0, scene_width, scene_height, 0, 0, width, height,
-                          GL_DEPTH_BUFFER_BIT, GL_NEAREST);
+        glBlitFramebuffer(0, 0, scene_width, scene_height, 0, 0, width, height, GL_COLOR_BUFFER_BIT,
+                          GL_LINEAR);
+        glBlitFramebuffer(0, 0, scene_width, scene_height, 0, 0, width, height, GL_DEPTH_BUFFER_BIT,
+                          GL_NEAREST);
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
         glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
     } else if (default_framebuffer != 0) {
@@ -2938,10 +2980,10 @@ static void limit_framerate(int target_fps) {
         using create_timer_ex_t = HANDLE(WINAPI *)(LPSECURITY_ATTRIBUTES, LPCWSTR, DWORD, DWORD);
         auto create_timer_ex = reinterpret_cast<create_timer_ex_t>(
             GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "CreateWaitableTimerExW"));
-        return create_timer_ex ? create_timer_ex(nullptr, nullptr,
-                                                 CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
-                                                 TIMER_ALL_ACCESS)
-                               : nullptr;
+        return create_timer_ex
+                   ? create_timer_ex(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                                     TIMER_ALL_ACCESS)
+                   : nullptr;
     }();
 
     const auto spin_margin = std::chrono::microseconds(500);
@@ -3139,8 +3181,8 @@ static void draw_letterbox_bars(float frac) {
     static GLuint program = 0, vao = 0, vbo = 0;
     if (!init) {
         init = true;
-        static const char *vs =
-            "#version 330 core\nlayout(location=0) in vec2 p;\nvoid main(){gl_Position=vec4(p,0.0,1.0);}\n";
+        static const char *vs = "#version 330 core\nlayout(location=0) in vec2 p;\nvoid "
+                                "main(){gl_Position=vec4(p,0.0,1.0);}\n";
         static const char *fs =
             "#version 330 core\nout vec4 c;\nvoid main(){c=vec4(0.0,0.0,0.0,1.0);}\n";
         std::optional<GLuint> prog = compileProgram(1, &vs, 1, &fs);
@@ -3163,8 +3205,8 @@ static void draw_letterbox_bars(float frac) {
     const float bh = 0.24f * frac;
     const float top0 = 1.0f - bh, bot1 = -1.0f + bh;
     const float verts[24] = {
-        -1.0f, top0,  1.0f, top0,  1.0f, 1.0f,  -1.0f, top0,  1.0f, 1.0f,  -1.0f, 1.0f, // top bar
-        -1.0f, -1.0f, 1.0f, -1.0f, 1.0f, bot1,  -1.0f, -1.0f, 1.0f, bot1,  -1.0f, bot1, // bottom bar
+        -1.0f, top0,  1.0f, top0,  1.0f, 1.0f, -1.0f, top0,  1.0f, 1.0f, -1.0f, 1.0f,// top bar
+        -1.0f, -1.0f, 1.0f, -1.0f, 1.0f, bot1, -1.0f, -1.0f, 1.0f, bot1, -1.0f, bot1,// bottom bar
     };
 
     // Save the little state we touch so the following HUD-text draw is unaffected.
@@ -3220,9 +3262,9 @@ static void draw_deferred_sprite_pass2(void) {
 
 // swrSprite_Draw clamps the quad to spriteViewportMin/Max but takes the UV span from the clamped
 // size, so edge sprites crop from the wrong side. GL clips on its own: widen a full-screen viewport.
-typedef void(__cdecl *swrSprite_Draw_t)(int *, swrSpriteTexture *, RdMaterial **, float, float, float,
-                                        float, int, int, int, int, int, int, int, short, float, float,
-                                        int);
+typedef void(__cdecl *swrSprite_Draw_t)(int *, swrSpriteTexture *, RdMaterial **, float, float,
+                                        float, float, int, int, int, int, int, int, int, short,
+                                        float, float, int);
 static void __cdecl swrSprite_Draw_delta(int *arg0, swrSpriteTexture *tex, RdMaterial **page,
                                          float x0, float y0, float x1, float y1, int p8, int p9,
                                          int p10, int p11, int p12, int p13, int p14, short p15,
@@ -3742,7 +3784,8 @@ extern "C" void init_renderer_hooks() {
     // swrPlayerHUD_RenderDistanceText (hooked by address; not reimplemented) reuses the game's own
     // projection/occlusion/fade and only redirects the text it draws -- via swrText_CreateTextEntry2
     // -- to the racer's name. Single-player is untouched (redirect only when multiplayer_enabled).
-    hook_function("swrPlayerHUD_RenderDistanceText", (uint32_t) swrPlayerHUD_RenderDistanceText_ADDR,
+    hook_function("swrPlayerHUD_RenderDistanceText",
+                  (uint32_t) swrPlayerHUD_RenderDistanceText_ADDR,
                   (uint8_t *) swrPlayerHUD_RenderDistanceText_delta);
     // swrText_CreateTextEntry2 is reimplemented (already registered in hook_generated.c), so a plain
     // hook_replace overrides it -- same as the other reimplemented-function deltas above.
@@ -3754,8 +3797,7 @@ extern "C" void init_renderer_hooks() {
 
     // Record each pod's cable-curve state per frame so the GL walk can bend the cables
     // (the game's cable deformer only touches the rd3d mesh the replacement doesn't use).
-    hook_function("swrRace_PoddAnimateVariousThings",
-                  (uint32_t) swrRace_PoddAnimateVariousThings,
+    hook_function("swrRace_PoddAnimateVariousThings", (uint32_t) swrRace_PoddAnimateVariousThings,
                   (uint8_t *) swrRace_PoddAnimateVariousThings_ADDR);
     hook_replace(swrRace_PoddAnimateVariousThings, swrRace_PoddAnimateVariousThings_delta);
 
@@ -3764,7 +3806,8 @@ extern "C" void init_renderer_hooks() {
                   (uint8_t *) swrRace_UpdateEngineDamageFX_delta);
 
     // An engine blown off the pod: tumbling debris, and (optionally) a survivable first loss.
-    hook_function("swrRace_Explode", (uint32_t) swrRace_Explode_ADDR, (uint8_t *) swrRace_Explode_delta);
+    hook_function("swrRace_Explode", (uint32_t) swrRace_Explode_ADDR,
+                  (uint8_t *) swrRace_Explode_delta);
     hook_function("swrObjTest_F3", (uint32_t) swrObjTest_F3_ADDR, (uint8_t *) swrObjTest_F3_delta);
     hook_function("swrRace_HandleDeathExplosion", (uint32_t) swrRace_HandleDeathExplosion_ADDR,
                   (uint8_t *) swrRace_HandleDeathExplosion_delta);
@@ -3786,8 +3829,7 @@ extern "C" void init_renderer_hooks() {
     // trail + splash sound, draining the fixed 16-slot Toss pool and hammering the shared splash
     // voice so the player's trail/sound restarts. Reserve pool headroom + silence the sound for
     // non-local pods. Both originals are dormant (reverse-hooked); hooked by address.
-    hook_function("swrRace_SpawnGroundDustKick",
-                  (uint32_t) swrRace_SpawnGroundDustKick_ADDR,
+    hook_function("swrRace_SpawnGroundDustKick", (uint32_t) swrRace_SpawnGroundDustKick_ADDR,
                   (uint8_t *) swrRace_SpawnGroundDustKick_delta);
     hook_function("playASound", (uint32_t) playASound_ADDR, (uint8_t *) playASound_delta);
     // Enlarge the dust-kick Toss pool so full-LOD AI dust doesn't starve the player's trail.
@@ -3873,7 +3915,8 @@ extern "C" void init_renderer_hooks() {
     hook_replace(DrawTextEntries, DrawTextEntries_delta);
     hook_function("swrSprite_DrawSprites", (uint32_t) swrSprite_DrawSprites_ADDR,
                   (uint8_t *) swrSprite_DrawSprites_delta);
-    hook_function("swrSprite_Draw", (uint32_t) swrSprite_Draw_ADDR, (uint8_t *) swrSprite_Draw_delta);
+    hook_function("swrSprite_Draw", (uint32_t) swrSprite_Draw_ADDR,
+                  (uint8_t *) swrSprite_Draw_delta);
     hook_function("swrPlayerHUD_SampleOcclusion", (uint32_t) swrPlayerHUD_SampleOcclusion_ADDR,
                   (uint8_t *) swrPlayerHUD_SampleOcclusion_delta);
 

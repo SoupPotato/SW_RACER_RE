@@ -57,6 +57,7 @@ Mesh keys: "<model>:<hex offset>" (offset in that model's file; exports from the
 plain hex offset (older exports: the in-memory offset, off the file offset by the buffer's alignment
 at load time -- worked out per model from the keys, like pod_editor.html / bake.js).
 """
+
 import argparse
 import json
 import math
@@ -75,8 +76,8 @@ NODE_HAS_CHILDREN = 0x4000
 ANIM_TYPE_AXIS_ANGLE = 0x8
 ANIMATION_LOOP = 0x10
 ANIMATION_ENABLED = 0x10000000
-ANIM_SIZE = 300          # sizeof(swrModel_Animation): 220 bytes unk1 + 20 words
-PIVOT_NODE_SIZE = 88     # node header (28) + rdMatrix34 (48) + pivot (12)
+ANIM_SIZE = 300  # sizeof(swrModel_Animation): 220 bytes unk1 + 20 words
+PIVOT_NODE_SIZE = 88  # node header (28) + rdMatrix34 (48) + pivot (12)
 
 
 def be32(d, o):
@@ -91,8 +92,7 @@ class Model:
     def __init__(self, mask, data):
         self.data = bytearray(data)
         n_words = len(self.data) // 4
-        self.bits = [bool((mask[(i // 8)] >> (7 - i % 8)) & 1) if i // 8 < len(mask) else False
-                     for i in range(n_words)]
+        self.bits = [bool((mask[(i // 8)] >> (7 - i % 8)) & 1) if i // 8 < len(mask) else False for i in range(n_words)]
 
     # -- raw access
     def u32(self, o):
@@ -169,10 +169,10 @@ class Model:
             o += 4
         h = {'roots': roots, 'roots_end': o}
         o += 4
-        if self.data[o:o + 4] == b'Data':
+        if self.data[o : o + 4] == b'Data':
             o += 8 + 4 * self.u32(o + 4)
         h['after_data'] = o
-        if self.data[o:o + 4] == b'Anim':
+        if self.data[o : o + 4] == b'Anim':
             h['anim'] = o
             o += 4
             while self.u32(o):
@@ -196,7 +196,7 @@ class Model:
         starts = [self.ptr(r) for r in h['roots']]
         header_slots = list(h['roots'])  # header references count as parents too (after the tree's)
         o = h.get('anim_end', h['after_data'] - 4) + 4
-        if self.data[o:o + 4] == b'AltN':
+        if self.data[o : o + 4] == b'AltN':
             o += 4
             while self.u32(o):
                 starts.append(self.ptr(o))
@@ -286,6 +286,7 @@ def clip_to_ellipse(tris, centre, axis, u, rx, ry, sides=48):
     """Split triangles along the 48-gon inscribed in the ellipse (a prism along the axis).
     Returns (inside, outside): each triangle's inside part, and its outside part as the pieces cut
     off by each edge in turn -- an exact partition, so the two never overlap or leave gaps."""
+
     def norm(a):
         l = math.sqrt(sum(c * c for c in a)) or 1.0
         return tuple(c / l for c in a)
@@ -382,11 +383,11 @@ def write_mesh(m, mesh, tris, has_normals):
             m.set_ptr(o + 4, c[2])
         elif c[0] == 'tri1':
             m.data[o] = 0x05
-            m.data[o + 1:o + 4] = bytes(2 * x for x in c[1:4])
+            m.data[o + 1 : o + 4] = bytes(2 * x for x in c[1:4])
         else:
             m.data[o] = 0x06
-            m.data[o + 1:o + 4] = bytes(2 * x for x in c[1:4])
-            m.data[o + 5:o + 8] = bytes(2 * x for x in c[4:7])
+            m.data[o + 1 : o + 4] = bytes(2 * x for x in c[1:4])
+            m.data[o + 5 : o + 8] = bytes(2 * x for x in c[4:7])
     m.data[dl + 8 * len(cmds)] = 0xDF
     m.set_ptr(mesh + 48, dl)
     m.set_ptr(mesh + 52, vbuf)
@@ -399,7 +400,7 @@ def write_mesh(m, mesh, tris, has_normals):
             m.putf(mesh + 20 + 4 * k, hi[k])
 
 
-MESH_SIZE = 64          # sizeof(swrModel_Mesh)
+MESH_SIZE = 64  # sizeof(swrModel_Mesh)
 MESH_GROUP_SIZE = 0x3C  # mesh group node: node header (28) + aabb (24) + 2 cached matrix pointers
 BASIC_NODE_SIZE = 28
 
@@ -407,7 +408,7 @@ BASIC_NODE_SIZE = 28
 def copy_block(m, src, size):
     """Append a copy of `size` bytes at `src`, pointer bits included; returns the copy's offset."""
     dst = m.append(size)
-    m.data[dst:dst + size] = m.data[src:src + size]
+    m.data[dst : dst + size] = m.data[src : src + size]
     for w in range(size // 4):
         m.bits[dst // 4 + w] = m.bits[src // 4 + w]
     return dst
@@ -441,8 +442,14 @@ def clone_next_to(m, src, roots):
         m.set_ptr(node + 24, copy_block(m, kids, 4 * max(n_kids, 1)))
     parents, _ = m.walk()
     slot = parents[src][0]
-    owner = next((o for o in list(dict.fromkeys(list(parents) + [m.ptr(r) for r in roots if m.ptr(r)]))
-                  if o and slot in m.child_slots(o)), None)
+    owner = next(
+        (
+            o
+            for o in list(dict.fromkeys(list(parents) + [m.ptr(r) for r in roots if m.ptr(r)]))
+            if o and slot in m.child_slots(o)
+        ),
+        None,
+    )
     if owner is None:
         sys.exit(f'{src:#x} has no parent node to hang a copy under')
     n = m.u32(owner + 20)
@@ -495,8 +502,9 @@ def add_extra_cables(m):
         # Hang it next to the original cable (same parent), so it is drawn.
         parents, _ = m.walk()
         slot = parents[src][0]
-        owner = next(o for o in set(list(parents) + [m.ptr(r) for r in roots if m.ptr(r)])
-                     if o and slot in m.child_slots(o))
+        owner = next(
+            o for o in set(list(parents) + [m.ptr(r) for r in roots if m.ptr(r)]) if o and slot in m.child_slots(o)
+        )
         n = m.u32(owner + 20)
         old = m.ptr(owner + 24)
         lst = m.append(4 * (n + 1))
@@ -508,7 +516,9 @@ def add_extra_cables(m):
         m.put32(owner + 20, n + 1)
         m.set_ptr(owner + 24, lst)
         m.set_ptr(roots[dst_slot], node)
-        print(f'  extra cable: part slot {dst_slot} = copy of cable {src_slot} ({src:#x} -> {node:#x}, under {owner:#x})')
+        print(
+            f'  extra cable: part slot {dst_slot} = copy of cable {src_slot} ({src:#x} -> {node:#x}, under {owner:#x})'
+        )
 
 
 def strip_embedded(data):
@@ -573,6 +583,7 @@ class Signature(EditsModel):
 
 class Line(EditsModel):
     """One mesh's faces in a group: hidden (a "hide" group) or spun (a "spin" group, mesh frame)."""
+
     mesh: str
     faces: List[Tuple[int, int]]
     rpm: Optional[float] = None
@@ -717,6 +728,7 @@ class TrailNode(EditsModel):
 
 class Edits(EditsModel):
     """A pod's edits: the JSON document pod_editor.html writes (described in bake.js, "edits documents")."""
+
     format: Literal['swr-pod-edits']
     version: int
     model: str = ''
@@ -746,8 +758,10 @@ class BakeInput:
                 key = ln.mesh.lower()
                 if g.type == 'hide':
                     self.hide_keys.append(key)
-                    print(f'note: hide line for mesh {ln.mesh} skipped (it stays an in-game edit: keep the edits '
-                          f'file in assets/pod_edits)')
+                    print(
+                        f'note: hide line for mesh {ln.mesh} skipped (it stays an in-game edit: keep the edits '
+                        f'file in assets/pod_edits)'
+                    )
                     continue
                 placed |= ln.rotm is not None or ln.mirror is not None or ln.reshape
                 cut = (*ln.ellipse.u, ln.ellipse.rx, ln.ellipse.ry) if ln.ellipse else None
@@ -757,8 +771,10 @@ class BakeInput:
                 if ln.piece is not None and any(ln.piece.move):
                     self.pre.setdefault(params, {}).setdefault(key, {}).update({t: tuple(ln.piece.move) for t in faces})
         if placed:
-            print('note: turned / mirrored parts and reshapes are baked by the pod editor (Build & install), not by this '
-                  'script: their placement is left out here')
+            print(
+                'note: turned / mirrored parts and reshapes are baked by the pod editor (Build & install), not by this '
+                'script: their placement is left out here'
+            )
         if edits.effects is not None and edits.effects.trails is not None:
             for side in ('R', 'L'):
                 for t in getattr(edits.effects.trails, side):
@@ -824,8 +840,11 @@ def pod_model_of(idx, keys):
 
 def bake(game_dir, edits_path, out_dir=None, dry_run=False, export_path=None):
     workspace = os.path.isfile(os.path.join(game_dir, 'out_modelblock.bin'))
-    block_path = os.path.join(game_dir, 'out_modelblock.bin') if workspace else \
-        os.path.join(game_dir, 'data', 'lev01', 'out_modelblock.bin')
+    block_path = (
+        os.path.join(game_dir, 'out_modelblock.bin')
+        if workspace
+        else os.path.join(game_dir, 'data', 'lev01', 'out_modelblock.bin')
+    )
     block = open(block_path, 'rb').read()
     edits = parse_edits(edits_path)
     spin_groups, extra_cables, trails = edits.groups, edits.extra_cables, edits.trails
@@ -839,8 +858,10 @@ def bake(game_dir, edits_path, out_dir=None, dry_run=False, export_path=None):
     resolved = resolve_keys(idx, keys, export_keys)
     missing = [k for k in keys if k not in resolved]
     if missing:
-        sys.exit(f'no pod model has the mesh(es) {", ".join(missing)} (export from other game data, or made while a '
-                 f'baked model was loaded?)')
+        sys.exit(
+            f'no pod model has the mesh(es) {", ".join(missing)} (export from other game data, or made while a '
+            f'baked model was loaded?)'
+        )
     # Spin groups split by model (a group can hold meshes of both of the pod's models).
     per_model = {}
     moves_per_model = {}
@@ -858,18 +879,28 @@ def bake(game_dir, edits_path, out_dir=None, dry_run=False, export_path=None):
     if extra_cables or trails:
         cable_model = pod_model_of(idx, export_keys or keys)
         if cable_model is None:
-            sys.exit('extra cables / trails: cannot find this pod\'s model (pass --export <the pod\'s export .json>)')
+            sys.exit("extra cables / trails: cannot find this pod's model (pass --export <the pod's export .json>)")
         per_model.setdefault(cable_model, {})
     if out_dir is None:
-        out_dir = os.path.join(game_dir, 'replacement_models') if workspace else \
-            os.path.join(game_dir, 'assets', 'replacement_models')
+        out_dir = (
+            os.path.join(game_dir, 'replacement_models')
+            if workspace
+            else os.path.join(game_dir, 'assets', 'replacement_models')
+        )
     written = []
     for mid in sorted(per_model):
         entry_mask, entry_data = read_block_entry(block, mid)
         m = Model(entry_mask, strip_embedded(entry_data))
         print(f'model {mid}: {m.data[:4].decode()}, {len(m.data)} bytes')
-        out = bake_model(m, mid, per_model[mid], mid == cable_model and extra_cables, dry_run, moves_per_model.get(mid, {}),
-                         trails if mid == cable_model else [])
+        out = bake_model(
+            m,
+            mid,
+            per_model[mid],
+            mid == cable_model and extra_cables,
+            dry_run,
+            moves_per_model.get(mid, {}),
+            trails if mid == cable_model else [],
+        )
         if out is None:
             continue
         os.makedirs(out_dir, exist_ok=True)
@@ -882,8 +913,17 @@ def bake(game_dir, edits_path, out_dir=None, dry_run=False, export_path=None):
         if bake_model.trail_nodes:
             print('  add to the in-game edits\' "trailNodes" (assets/pod_edits/<Pod>.json) so the mod places them:')
             for node, side, pos, scale in bake_model.trail_nodes:
-                print('    ' + json.dumps({'node': f'{mid}:{node:x}', 'side': side, 'pos': [r4(c) for c in pos],
-                                         'scale': [r4(c) for c in scale]}))
+                print(
+                    '    '
+                    + json.dumps(
+                        {
+                            'node': f'{mid}:{node:x}',
+                            'side': side,
+                            'pos': [r4(c) for c in pos],
+                            'scale': [r4(c) for c in scale],
+                        }
+                    )
+                )
         if bake_model.spin_nodes:
             print('  add to the in-game edits\' "spinNodes" (assets/pod_edits/<Pod>.json) so the mod turns them:')
             for node, rpm, ax in bake_model.spin_nodes:
@@ -929,14 +969,30 @@ def bake_model(m, mid, spin_groups, extra_cables, dry_run=False, moves=None, tra
                 sys.exit(f'mesh group {g:#x} has no parent node')
             sel = [x for x in mesh_groups[g] if x in offs]
             whole = len(sel) == len(mesh_groups[g]) and all(len(offs[x]) == m.mesh_triangles(x) for x in sel)
-            plan.append({'group': g, 'rpm': rpm, 'pivot': pivot, 'axis': axis, 'offset': offset, 'scale': scale,
-                         'cut': cut, 'meshes': list(mesh_groups[g]) if whole else sel, 'whole': whole,
-                         'select': {x: offs[x] for x in sel}})
-            what = (f'{len(mesh_groups[g])} meshes' if whole else
-                    ', '.join(f'{len(offs[x])}/{m.mesh_triangles(x)} faces of {mid}:{x:x}' for x in sel))
-            print(f'  spin {"mesh group" if whole else "faces of mesh group"} {g:#x} ({what}, under {len(parents[g])} '
-                  f'parent(s)) at {rpm:g} rpm, pivot {pivot}, axis {axis}, moved by {offset}, scale {scale:g}'
-                  + (f', cut to an ellipse {cut[3]:g} x {cut[4]:g}' if cut else ''))
+            plan.append(
+                {
+                    'group': g,
+                    'rpm': rpm,
+                    'pivot': pivot,
+                    'axis': axis,
+                    'offset': offset,
+                    'scale': scale,
+                    'cut': cut,
+                    'meshes': list(mesh_groups[g]) if whole else sel,
+                    'whole': whole,
+                    'select': {x: offs[x] for x in sel},
+                }
+            )
+            what = (
+                f'{len(mesh_groups[g])} meshes'
+                if whole
+                else ', '.join(f'{len(offs[x])}/{m.mesh_triangles(x)} faces of {mid}:{x:x}' for x in sel)
+            )
+            print(
+                f'  spin {"mesh group" if whole else "faces of mesh group"} {g:#x} ({what}, under {len(parents[g])} '
+                f'parent(s)) at {rpm:g} rpm, pivot {pivot}, axis {axis}, moved by {offset}, scale {scale:g}'
+                + (f', cut to an ellipse {cut[3]:g} x {cut[4]:g}' if cut else '')
+            )
     if dry_run:
         return
 
@@ -959,7 +1015,7 @@ def bake_model(m, mid, spin_groups, extra_cables, dry_run=False, moves=None, tra
     else:
         at = h['after_data']
         m.insert(at, 4 + 4 * n_new + 4)
-        m.data[at:at + 4] = b'Anim'
+        m.data[at : at + 4] = b'Anim'
         anim_slots = [at + 4 + 4 * i for i in range(n_new)]
     for slot in anim_slots:  # placeholders: a 0 would end the list early and hide AltN from the walk
         m.put32(slot, 1)
@@ -1025,14 +1081,18 @@ def bake_model(m, mid, spin_groups, extra_cables, dry_run=False, moves=None, tra
                     n_in, n_out, rim = cut_mesh(m, x, p['pivot'], p['axis'], p['cut'])
                     if rim is not None:
                         p['static'].append(rim)
-                    print(f'  cut the spinning faces along the ellipse: {before} faces -> {n_in} spinning + {n_out} static')
+                    print(
+                        f'  cut the spinning faces along the ellipse: {before} faces -> {n_in} spinning + {n_out} static'
+                    )
 
         node = m.append(PIVOT_NODE_SIZE)
         kids = m.append(4)
         m.put32(node, NODE_TRANSFORMED_WITH_PIVOT)
         m.put32(node + 4, flags1)
         m.put32(node + 8, flags2)
-        struct.pack_into('>HH', m.data, node + 12, 0x1B, 0)  # flags_3: 0x0b like the pod's own pivots + 0x10 = use pivot
+        struct.pack_into(
+            '>HH', m.data, node + 12, 0x1B, 0
+        )  # flags_3: 0x0b like the pod's own pivots + 0x10 = use pivot
         m.put32(node + 16, flags5)
         m.put32(node + 20, 1)
         m.set_ptr(node + 24, kids)
@@ -1132,7 +1192,7 @@ def bake_model(m, mid, spin_groups, extra_cables, dry_run=False, moves=None, tra
         m.put32(b + 40, nk)
         m.putf(b + 44, period)  # duration4
         m.putf(b + 48, period)  # duration5
-        m.putf(b + 52, 1.0)     # animation_speed
+        m.putf(b + 52, 1.0)  # animation_speed
         m.set_ptr(b + 64, times)
         m.set_ptr(b + 68, values)
         m.set_ptr(b + 72, node)
@@ -1147,8 +1207,11 @@ def bake_model(m, mid, spin_groups, extra_cables, dry_run=False, moves=None, tra
         m.data += b'\0'
         m.bits.append(False)
     mask = m.mask_bytes()
-    print(f'  baked model {mid} with {n_new + len(bake_model.spin_nodes)} spinning part(s)'
-          + (' (turned by the mod)' if bake_model.spin_nodes else '') + (' and an extra cable pair' if extra_cables else ''))
+    print(
+        f'  baked model {mid} with {n_new + len(bake_model.spin_nodes)} spinning part(s)'
+        + (' (turned by the mod)' if bake_model.spin_nodes else '')
+        + (' and an extra cable pair' if extra_cables else '')
+    )
     return b'RAWM' + struct.pack('<II', len(mask), len(m.data)) + mask + bytes(m.data)
 
 

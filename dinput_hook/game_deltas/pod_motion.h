@@ -10,7 +10,7 @@
 // before swrObjTest_F3 bends the cables between them and pushes them onto the model nodes.
 
 // Hooks swrRace_PoddAnimateEngines (0x00470ae0) by address; not reimplemented in src.
-void __cdecl swrRace_PoddAnimateEngines_delta(swrRace* player);
+void __cdecl swrRace_PoddAnimateEngines_delta(swrRace *player);
 
 // Loads the [pod_motion] settings from SW_RACER_RE.ini and registers the "Mods/Pod Motion"
 // overlay panel. Call once at startup with the other panels.

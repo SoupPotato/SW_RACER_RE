@@ -8,15 +8,15 @@
 #include <imgui.h>
 
 extern "C" {
-#include <Swr/swrRace.h> // swrRace_PoddAnimateEngines_ADDR
-#include <globals.h>     // swrRace_deltaTimeSecs
-#include <types_enums.h> // swrObjTest_FLAG0_LOCAL
+#include <Swr/swrRace.h>// swrRace_PoddAnimateEngines_ADDR
+#include <globals.h>    // swrRace_deltaTimeSecs
+#include <types_enums.h>// swrObjTest_FLAG0_LOCAL
 }
 
 #include "../config.h"
 #include "../debug_ui.h"
 #include "../hook_helper.h"
-#include "pod_fx.h"// pod_fx_engine_damage (damaged-engine wobble)
+#include "pod_fx.h"   // pod_fx_engine_damage (damaged-engine wobble)
 #include "pod_edits.h"// pod_edits_apply_gaps (the pod editor's engine / cockpit spacing)
 #include "../math_manipulation.h"
 
@@ -52,14 +52,16 @@ namespace {
         float cockpit_bob = 0.05f;    // max vertical cockpit offset, fraction of pod length
         float swing_hz = 1.4f;        // cockpit swing frequency
         float swing_damping = 0.22f;  // damping ratio (lower = more overshoot / swinging)
-        bool roll_with_bank = true;   // engines roll to match the tilt instead of just rising/dropping
-        float cockpit_follow = 0.8f;  // how much of that tilt roll the cockpit takes (0..1)
-        float engine_bank = 8.0f;     // max extra engine roll into turns, degrees
-        float engine_hz = 2.2f;       // engine bank spring frequency
-        float engine_damping = 0.30f; // engine bank damping ratio
-        float engine_desync = 0.15f;  // left/right spring detune, so the engines drift out of step
-        bool only_moving = true;      // stopped pods behave exactly like stock; effects fade in with speed
-        float damage_wobble = 1.0f;   // extra jittery wobble on an engine whose HUD segments are orange+
+        bool roll_with_bank = true;// engines roll to match the tilt instead of just rising/dropping
+        float cockpit_follow = 0.8f; // how much of that tilt roll the cockpit takes (0..1)
+        float engine_bank = 8.0f;    // max extra engine roll into turns, degrees
+        float engine_hz = 2.2f;      // engine bank spring frequency
+        float engine_damping = 0.30f;// engine bank damping ratio
+        float engine_desync = 0.15f; // left/right spring detune, so the engines drift out of step
+        bool only_moving =
+            true;// stopped pods behave exactly like stock; effects fade in with speed
+        float damage_wobble =
+            1.0f;// extra jittery wobble on an engine whose HUD segments are orange+
     };
     Settings s;
     const Settings kDefaults;
@@ -85,7 +87,7 @@ namespace {
         rdMatrix44 bottom_rest[2]{};
         bool has_rest = false;
     };
-    std::unordered_map<const swrRace*, PodState> g_pods;
+    std::unordered_map<const swrRace *, PodState> g_pods;
 
     // ---- affine 4x4 helpers (row-vector convention: world = local * M, rows vA..vD) ----
 
@@ -94,20 +96,20 @@ namespace {
     // (engineXfR2/L2) is held rigid to the pod. Give each top engine the same lag motion as the
     // bottom engine on its side: how far that bottom engine is from its resting pose on the pod
     // right now, applied on top of the top engine's own pose.
-    void follow_bottom_engines(swrRace* p, PodState& st) {
+    void follow_bottom_engines(swrRace *p, PodState &st) {
         rdMatrix44 inv_pod;
         if (!invert_affine(p->transform, inv_pod))
             return;
         for (int side = 0; side < 2; side++) {
-            const rdMatrix44& bottom = side == 0 ? p->engineXfR : p->engineXfL;
-            rdMatrix44& top = side == 0 ? p->engineXfR2 : p->engineXfL2;
+            const rdMatrix44 &bottom = side == 0 ? p->engineXfR : p->engineXfL;
+            rdMatrix44 &top = side == 0 ? p->engineXfR2 : p->engineXfL2;
             const rdMatrix44 local = mat_then(bottom, inv_pod);
-            rdMatrix44& rest = st.bottom_rest[side];
+            rdMatrix44 &rest = st.bottom_rest[side];
             if (!st.has_rest) {
                 rest = local;
             } else {
-                float* R = &rest.vA.x;
-                const float* L = &local.vA.x;
+                float *R = &rest.vA.x;
+                const float *L = &local.vA.x;
                 for (int k = 0; k < 16; k++)
                     R[k] += (L[k] - R[k]) * 0.01f;// ~2 s average at 50 Hz
             }
@@ -125,15 +127,17 @@ namespace {
     constexpr float kAccelFilterSecs = 0.06f;
     constexpr float kDegToRad = 0.017453293f;
 
-    rdVector4& axis(rdMatrix44& m, int i) { return i == 0 ? m.vA : (i == 1 ? m.vB : m.vC); }
+    rdVector4 &axis(rdMatrix44 &m, int i) {
+        return i == 0 ? m.vA : (i == 1 ? m.vB : m.vC);
+    }
 
     // Rotates matrix axis `from` toward axis `to` by `angle` radians, in the plane they span,
     // keeping each axis's length (the part matrices can carry scale). Handedness-agnostic.
-    void rotate_plane(rdMatrix44& m, int from, int to, float angle) {
+    void rotate_plane(rdMatrix44 &m, int from, int to, float angle) {
         if (angle == 0.0f)
             return;
-        rdVector4& A = axis(m, from);
-        rdVector4& B = axis(m, to);
+        rdVector4 &A = axis(m, from);
+        rdVector4 &B = axis(m, to);
         const float la = len(v3(A)), lb = len(v3(B));
         if (la < 1e-6f || lb < 1e-6f)
             return;
@@ -147,7 +151,7 @@ namespace {
         B.z = lb * (b.z * c - a.z * sn);
     }
 
-    void translate(rdMatrix44& m, rdVector3 d) {
+    void translate(rdMatrix44 &m, rdVector3 d) {
         m.vD.x += d.x;
         m.vD.y += d.y;
         m.vD.z += d.z;
@@ -159,7 +163,8 @@ namespace {
     // Angle (radians) of the line between an engine pair, measured from the pod's right axis
     // toward its up axis -- i.e. how far the stock tilt has rolled the pair. 0 when level.
     // Sign-agnostic about which engine sits on the +right side.
-    float engine_line_bank(const rdMatrix44& a, const rdMatrix44& b, rdVector3 right, rdVector3 up) {
+    float engine_line_bank(const rdMatrix44 &a, const rdMatrix44 &b, rdVector3 right,
+                           rdVector3 up) {
         const rdVector3 d = sub(v3(a.vD), v3(b.vD));
         const float r = dot(d, right);
         if (std::fabs(r) < 1e-4f)
@@ -170,17 +175,17 @@ namespace {
 
     // Rolls a part about its own forward axis so its right axis sits `angle` radians above the
     // pod's right axis (toward pod up), replacing whatever roll it had relative to the pod.
-    float part_roll(const rdMatrix44& m, rdVector3 right, rdVector3 up) {
+    float part_roll(const rdMatrix44 &m, rdVector3 right, rdVector3 up) {
         const rdVector3 a = norm(v3(m.vA));
         return std::atan2(dot(a, up), dot(a, right));
     }
 
-    void set_roll(rdMatrix44& m, rdVector3 right, rdVector3 up, float angle) {
+    void set_roll(rdMatrix44 &m, rdVector3 right, rdVector3 up, float angle) {
         rotate_plane(m, kRight, kUp, angle - part_roll(m, right, up));
     }
 
-    void animate(swrRace* p) {
-        PodState& st = g_pods[p];
+    void animate(swrRace *p) {
+        PodState &st = g_pods[p];
         const float dt = (float) clampf((float) swrRace_deltaTimeSecs, 0.0f, 0.05f);
 
         const rdVector3 pos = v3(p->transform.vD);
@@ -224,17 +229,18 @@ namespace {
             st.bob.step(-vert, s.swing_hz * 1.4f, s.swing_damping + 0.1f, dt);
             for (int i = 0; i < 4; i++) {
                 // engineXfR, engineXfL, engineXfR2, engineXfL2: detune right vs left.
-                const float detune = (i % 2 == 0) ? (1.0f + s.engine_desync) : (1.0f - s.engine_desync);
+                const float detune =
+                    (i % 2 == 0) ? (1.0f + s.engine_desync) : (1.0f - s.engine_desync);
                 st.engine[i].step(lat, s.engine_hz * detune, s.engine_damping, dt);
             }
         }
 
         // Pod length (cockpit to the midpoint between the engines) scales the offsets, so big and
         // small pods sway in proportion.
-        const rdVector3 eng_mid = mul(
-            {p->engineXfR.vD.x + p->engineXfL.vD.x, p->engineXfR.vD.y + p->engineXfL.vD.y,
-             p->engineXfR.vD.z + p->engineXfL.vD.z},
-            0.5f);
+        const rdVector3 eng_mid =
+            mul({p->engineXfR.vD.x + p->engineXfL.vD.x, p->engineXfR.vD.y + p->engineXfL.vD.y,
+                 p->engineXfR.vD.z + p->engineXfL.vD.z},
+                0.5f);
         float pod_len = len(sub(v3(p->cockpitXf.vD), eng_mid));
         if (!(pod_len > 0.5f && pod_len < 500.0f))
             pod_len = 10.0f;
@@ -251,7 +257,7 @@ namespace {
         // so the pod rolls as one piece like in the films.
         if (s.roll_with_bank) {
             // Blend from the stock roll toward the matched roll by the moving factor.
-            auto blend_roll = [&](rdMatrix44& mx, float target) {
+            auto blend_roll = [&](rdMatrix44 &mx, float target) {
                 const float cur = part_roll(mx, right, up);
                 set_roll(mx, right, up, cur + (target - cur) * m);
             };
@@ -274,7 +280,7 @@ namespace {
         rotate_plane(p->cockpitXf, kForward, kRight, -m * st.sway.x * s.cockpit_yaw * kDegToRad);
 
         // Engines: bank into the turn, each on its own spring.
-        rdMatrix44* engines[4] = {&p->engineXfR, &p->engineXfL, &p->engineXfR2, &p->engineXfL2};
+        rdMatrix44 *engines[4] = {&p->engineXfR, &p->engineXfL, &p->engineXfR2, &p->engineXfL2};
         for (int i = 0; i < 4; i++)
             rotate_plane(*engines[i], kUp, kRight, m * st.engine[i].x * s.engine_bank * kDegToRad);
 
@@ -309,7 +315,7 @@ namespace {
     }
 
     void load_settings() {
-        auto f = [](const char* key, float& v) { v = config::get_float("pod_motion", key, v); };
+        auto f = [](const char *key, float &v) { v = config::get_float("pod_motion", key, v); };
         s.enabled = config::get_int("pod_motion", "enabled", s.enabled) != 0;
         s.ai_pods = config::get_int("pod_motion", "ai_pods", s.ai_pods) != 0;
         f("turn_sensitivity", s.turn_sensitivity);
@@ -370,10 +376,11 @@ namespace {
         changed |= ImGui::Checkbox("Apply to AI pods too", &s.ai_pods);
         changed |= ImGui::Checkbox("Only while moving", &s.only_moving);
         if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("A stopped pod looks exactly like stock; the motion fades in as it gets going.");
+            ImGui::SetTooltip(
+                "A stopped pod looks exactly like stock; the motion fades in as it gets going.");
 
-        auto slider = [&](const char* label, float* v, float lo, float hi, const char* fmt,
-                          const char* tip) {
+        auto slider = [&](const char *label, float *v, float lo, float hi, const char *fmt,
+                          const char *tip) {
             ImGui::SliderFloat(label, v, lo, hi, fmt);
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("%s", tip);
@@ -427,15 +434,20 @@ namespace {
             save_settings();
     }
 
-    DebugPanel g_panel = {.category = "Mods", .name = "Pod Motion", .draw = panel, .dev_only = false};
+    DebugPanel g_panel = {.category = "Mods",
+                          .name = "Pod Motion",
+                          .draw = panel,
+                          .dev_only = false};
 }// namespace
 
-typedef void(__cdecl* swrRace_PoddAnimateEngines_t)(swrRace* player);
+typedef void(__cdecl *swrRace_PoddAnimateEngines_t)(swrRace *player);
 
-void __cdecl swrRace_PoddAnimateEngines_delta(swrRace* player) {
+void __cdecl swrRace_PoddAnimateEngines_delta(swrRace *player) {
     hook_call_original((swrRace_PoddAnimateEngines_t) swrRace_PoddAnimateEngines_ADDR, player);
     // The pod editor's engine / cockpit spacing, before any motion (not while crashing).
-    if (player != nullptr && (player->flags1 & (swrObjTest_FLAG1_EXPLODING_LEFT | swrObjTest_FLAG1_EXPLODING_RIGHT)) == 0 &&
+    if (player != nullptr &&
+        (player->flags1 & (swrObjTest_FLAG1_EXPLODING_LEFT | swrObjTest_FLAG1_EXPLODING_RIGHT)) ==
+            0 &&
         (player->flags0 & swrObjTest_FLAG0_DEAD) == 0)
         pod_edits_apply_gaps(player);
     // partNodes == NULL is the far-LOD single-mesh pod: no separate parts to move.
@@ -445,7 +457,8 @@ void __cdecl swrRace_PoddAnimateEngines_delta(swrRace* player) {
         return;
     // Neva Kee's pod has no energy binder (its engines are fused to the cockpit -- pilot 14, the
     // same check the game uses for its "fused engines" special), so it keeps the stock motion.
-    if (player->score_ptr != nullptr && player->score_ptr->pilotId != nullptr && *player->score_ptr->pilotId == 14) {
+    if (player->score_ptr != nullptr && player->score_ptr->pilotId != nullptr &&
+        *player->score_ptr->pilotId == 14) {
         g_pods.erase(player);
         return;
     }
@@ -453,7 +466,8 @@ void __cdecl swrRace_PoddAnimateEngines_delta(swrRace* player) {
     // back to the stock animation completely, so the surviving engine and cockpit spin out of
     // control as the game intends (our roll alignment would otherwise cancel the spin). The pod's
     // motion state is dropped so it starts fresh after the respawn.
-    if ((player->flags1 & (swrObjTest_FLAG1_EXPLODING_LEFT | swrObjTest_FLAG1_EXPLODING_RIGHT)) != 0 ||
+    if ((player->flags1 & (swrObjTest_FLAG1_EXPLODING_LEFT | swrObjTest_FLAG1_EXPLODING_RIGHT)) !=
+            0 ||
         (player->flags0 & swrObjTest_FLAG0_DEAD) != 0) {
         g_pods.erase(player);
         return;

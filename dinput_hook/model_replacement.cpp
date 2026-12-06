@@ -1,6 +1,6 @@
 #include "model_replacement.h"
 
-#include "custom_tracks.h"// SWR_MODELBLOCK_PATH_PTR
+#include "custom_tracks.h"        // SWR_MODELBLOCK_PATH_PTR
 #include "game_deltas/pod_edits.h"// pod_workspace (the pod editor's baked models)
 
 #include <cerrno>
@@ -22,7 +22,6 @@ extern "C" FILE *hook_log;
 bool enable_model_replacement = true;
 
 namespace fs = std::filesystem;
-
 
 
 static std::map<int, fs::path> replacement_models;
@@ -85,10 +84,11 @@ void refresh_replacement_models() {
                         if (!want.empty() && read_base_model(id, mask, data)) {
                             const std::string have = model_fingerprint(mask, data);
                             if (have != want) {
-                                skipped_replacements[id] = "built on a different version of model " + std::to_string(id) +
-                                                           " (" + want + ") than this game has (" + have + ")";
-                                fprintf(hook_log, "[model_replacement] ignoring %ls: %s\n", entry.path().c_str(),
-                                        skipped_replacements[id].c_str());
+                                skipped_replacements[id] =
+                                    "built on a different version of model " + std::to_string(id) +
+                                    " (" + want + ") than this game has (" + have + ")";
+                                fprintf(hook_log, "[model_replacement] ignoring %ls: %s\n",
+                                        entry.path().c_str(), skipped_replacements[id].c_str());
                                 continue;
                             }
                         }
@@ -180,17 +180,20 @@ bool try_prepare_loose_model(MODELID *model_id) {
     FILE *out = fopen(temp_block_path_storage.c_str(), "wb");
     if (!out) {
         const int err = errno;
-        fprintf(hook_log, "[model_replacement] could not write temp block %s (%s)\n", temp_block_path_storage.c_str(),
-                strerror(err));
+        fprintf(hook_log, "[model_replacement] could not write temp block %s (%s)\n",
+                temp_block_path_storage.c_str(), strerror(err));
         // Still no (a read-only game folder?): the pod editor's workspace, by full path.
         if (!pod_workspace().empty()) {
-            temp_block_path_storage = (pod_workspace() / L".loose_model_cache.bin").generic_string();
+            temp_block_path_storage =
+                (pod_workspace() / L".loose_model_cache.bin").generic_string();
             out = fopen(temp_block_path_storage.c_str(), "wb");
             if (out)
-                fprintf(hook_log, "[model_replacement] using %s for the temp block instead\n", temp_block_path_storage.c_str());
+                fprintf(hook_log, "[model_replacement] using %s for the temp block instead\n",
+                        temp_block_path_storage.c_str());
         }
         if (!out) {
-            fprintf(hook_log, "[model_replacement] could not write the temp block anywhere: model replacement is off\n");
+            fprintf(hook_log, "[model_replacement] could not write the temp block anywhere: model "
+                              "replacement is off\n");
             fflush(hook_log);
             return false;
         }
@@ -241,7 +244,8 @@ namespace {
         return ok;
     }
     // Replace `target` with `data` through a temp file (the game opens the block on each load).
-    bool write_file_replacing(const fs::path &target, const std::vector<uint8_t> &data, std::string &msg) {
+    bool write_file_replacing(const fs::path &target, const std::vector<uint8_t> &data,
+                              std::string &msg) {
         const fs::path tmp = fs::path(target).concat(L".tmp");
         FILE *f = _wfopen(tmp.c_str(), L"wb");
         if (!f) {
@@ -250,7 +254,8 @@ namespace {
         }
         const bool ok = fwrite(data.data(), 1, data.size(), f) == data.size();
         fclose(f);
-        if (!ok || !MoveFileExW(tmp.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        if (!ok || !MoveFileExW(tmp.c_str(), target.c_str(),
+                                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
             std::error_code ec;
             fs::remove(tmp, ec);
             msg = "Cannot replace " + target.string() + " (in use?)";
@@ -264,7 +269,8 @@ namespace {
     // One model of a model block file (out_modelblock.bin): its mask and data. The file starts with
     // the model count, then per model the offsets of its mask and data (big-endian); the next
     // offset after a model's data offset ends it.
-    bool read_block_entry(const char *path, int id, std::vector<uint8_t> &mask, std::vector<uint8_t> &data) {
+    bool read_block_entry(const char *path, int id, std::vector<uint8_t> &mask,
+                          std::vector<uint8_t> &data) {
         std::ifstream f(path, std::ios::binary);
         uint8_t head[4], w[12];
         if (id < 0 || !f.read((char *) head, 4) || (uint32_t) id >= be32(head))
@@ -283,7 +289,8 @@ namespace {
 
 bool read_base_model(int id, std::vector<uint8_t> &mask, std::vector<uint8_t> &data) {
     std::error_code ec;
-    const char *path = fs::exists(MODELBLOCK_ORIGINAL_PATH, ec) ? MODELBLOCK_ORIGINAL_PATH : MODELBLOCK_PATH;
+    const char *path =
+        fs::exists(MODELBLOCK_ORIGINAL_PATH, ec) ? MODELBLOCK_ORIGINAL_PATH : MODELBLOCK_PATH;
     return read_block_entry(path, id, mask, data);
 }
 
@@ -292,7 +299,8 @@ bool read_loaded_model(int id, std::vector<uint8_t> &mask, std::vector<uint8_t> 
     const auto it = repl.find(id);
     if (it != repl.end()) {
         std::vector<uint8_t> rawm;
-        if (read_file(it->second, rawm) && rawm.size() >= 12 && memcmp(rawm.data(), "RAWM", 4) == 0) {
+        if (read_file(it->second, rawm) && rawm.size() >= 12 &&
+            memcmp(rawm.data(), "RAWM", 4) == 0) {
             uint32_t ms, mm;
             memcpy(&ms, &rawm[4], 4);
             memcpy(&mm, &rawm[8], 4);
@@ -339,13 +347,15 @@ bool write_replacements_into_modelblock(std::string &msg) {
     // The stock block: the backup if one was kept, else the game's file (which becomes the backup).
     const bool have_backup = fs::exists(MODELBLOCK_ORIGINAL_PATH, ec);
     std::vector<uint8_t> stock;
-    if (!read_file(have_backup ? MODELBLOCK_ORIGINAL_PATH : MODELBLOCK_PATH, stock) || stock.size() < 8) {
+    if (!read_file(have_backup ? MODELBLOCK_ORIGINAL_PATH : MODELBLOCK_PATH, stock) ||
+        stock.size() < 8) {
         msg = "Cannot read the model block.";
         return false;
     }
     const uint32_t count = be32(stock.data());
     const size_t header = 4 + 4 * (2 * (size_t) count + 1);
-    if (count == 0 || count > 10000 || header > stock.size() || be32(&stock[4 + 8 * count]) != stock.size()) {
+    if (count == 0 || count > 10000 || header > stock.size() ||
+        be32(&stock[4 + 8 * count]) != stock.size()) {
         msg = "The model block's header doesn't look right; nothing written.";
         return false;
     }
@@ -361,7 +371,8 @@ bool write_replacements_into_modelblock(std::string &msg) {
         size_t mask_size = model_off - mask_off, model_size = end - model_off;
         std::vector<uint8_t> rawm;// a replacement: its mask + model instead of the stock ones
         auto it = repl.find((int) i);
-        if (it != repl.end() && read_file(it->second, rawm) && rawm.size() >= 12 && memcmp(rawm.data(), "RAWM", 4) == 0) {
+        if (it != repl.end() && read_file(it->second, rawm) && rawm.size() >= 12 &&
+            memcmp(rawm.data(), "RAWM", 4) == 0) {
             uint32_t ms, mm;
             memcpy(&ms, &rawm[4], 4);
             memcpy(&mm, &rawm[8], 4);
@@ -373,8 +384,10 @@ bool write_replacements_into_modelblock(std::string &msg) {
                 replaced++;
                 ids += (ids.empty() ? "" : ", ") + std::to_string(i);
             } else {
-                fprintf(hook_log, "[model_replacement] %ls is not a valid RAWM file, kept the stock model %u\n",
-                        it->second.c_str(), i);
+                fprintf(
+                    hook_log,
+                    "[model_replacement] %ls is not a valid RAWM file, kept the stock model %u\n",
+                    it->second.c_str(), i);
             }
         }
         put_be32(out, 4 + 8 * i, (uint32_t) out.size());
@@ -396,8 +409,9 @@ bool write_replacements_into_modelblock(std::string &msg) {
     }
     if (!write_file_replacing(MODELBLOCK_PATH, out, msg))
         return false;
-    msg = "Wrote " + std::to_string(replaced) + " model(s) into out_modelblock.bin (" + ids +
-          "). The stock block is kept as out_modelblock.original.bin. Restart the race to load them.";
+    msg =
+        "Wrote " + std::to_string(replaced) + " model(s) into out_modelblock.bin (" + ids +
+        "). The stock block is kept as out_modelblock.original.bin. Restart the race to load them.";
     fprintf(hook_log, "[model_replacement] %s\n", msg.c_str());
     fflush(hook_log);
     return true;

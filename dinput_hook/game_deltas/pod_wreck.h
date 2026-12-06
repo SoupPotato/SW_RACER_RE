@@ -20,29 +20,29 @@
 // swrRace_Explode hook: returns true when the explosion was handled here (a survivable engine
 // loss) and the original must not run.
 // crash = set off by a collision (not by engine damage).
-bool pod_wreck_on_explode(swrRace* player, int side_arg, bool crash);
+bool pod_wreck_on_explode(swrRace *player, int side_arg, bool crash);
 // After the original swrRace_Explode ran (a fatal explosion): the blown engine becomes debris.
-void pod_wreck_after_explode(swrRace* player, int side_arg, bool crash);
+void pod_wreck_after_explode(swrRace *player, int side_arg, bool crash);
 
 // swrRace_HandleDeathExplosion hook, before the original: the pod blows up for good (head-on
 // crash, end of a death spin) -- what's left on it flies apart.
-void pod_wreck_before_death_explosion(swrRace* player);
+void pod_wreck_before_death_explosion(swrRace *player);
 
 // Once per pod per frame, after the game placed its parts (PoddAnimateVariousThings).
-void pod_wreck_frame(swrRace* player);
+void pod_wreck_frame(swrRace *player);
 // After swrObjTest_F3 (which copies the engine matrices onto their nodes): the debris again.
-void pod_wreck_after_f3(swrRace* player);
+void pod_wreck_after_f3(swrRace *player);
 // After UpdateEngineDamageFX: the game's engine smoke follows a knocked-off engine.
-void pod_wreck_after_damage_fx(swrRace* player);
+void pod_wreck_after_damage_fx(swrRace *player);
 
 // Renderer: the debris of blown-apart pods, to draw on their own after the scene (the game hides a
 // dead pod), once per viewport; and whether a node is one of them (skipped in the scene walk).
-void pod_wreck_apart_nodes(std::vector<swrModel_Node*>& out);
-bool pod_wreck_drawn_apart(const swrModel_Node* node);
+void pod_wreck_apart_nodes(std::vector<swrModel_Node *> &out);
+bool pod_wreck_drawn_apart(const swrModel_Node *node);
 // Renderer: a debris node's breakup (0 = whole .. 1 = gone) and its seed, or -1 if not debris.
-float pod_wreck_breakup(const swrModel_Node* node, uint32_t* seed);
+float pod_wreck_breakup(const swrModel_Node *node, uint32_t *seed);
 // Whether side (0 = right / partNodes[1], 1 = left / partNodes[2]) has been knocked off.
-bool pod_wreck_side_gone(const swrRace* racer, int side);
+bool pod_wreck_side_gone(const swrRace *racer, int side);
 
 // Model memory is going away (race unload): drop every wreck.
 void pod_wreck_clear();

@@ -227,5 +227,4 @@ std::string dump_blend_mode(const RenderMode &mode, bool mode2);
 
 // Returns a reference into the shader cache so the caller can use the per-shader uniform shadow.
 ColorCombineShader &
-get_or_compile_color_combine_shader(ImGuiState &state,
-                                    const std::array<CombineMode, 4> &combiners);
+get_or_compile_color_combine_shader(ImGuiState &state, const std::array<CombineMode, 4> &combiners);

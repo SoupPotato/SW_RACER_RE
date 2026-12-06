@@ -7,15 +7,15 @@
 #include <utility>
 
 extern "C" {
-#include <Swr/swrObj.h> // swrObjTest_F0_ADDR
+#include <Swr/swrObj.h>// swrObjTest_F0_ADDR
 #include <Swr/swrRace.h>
-#include <Swr/swrEvent.h> // swrEvent_GetItem/AllocateAndLoadObjs/FreeObjs (Toss pool)
-#include <Swr/swrModel.h> // swrModel_NodeInit / swrModel_NodeModifyFlags (dust-kick nodes)
-#include <swr.h>          // playASound
-#include <globals.h>      // someRootNodeChildNodes
-#include <types_enums.h>  // swrObjTest_FLAG0_LOCAL, MODELID_dustkick1_vlec
+#include <Swr/swrEvent.h>// swrEvent_GetItem/AllocateAndLoadObjs/FreeObjs (Toss pool)
+#include <Swr/swrModel.h>// swrModel_NodeInit / swrModel_NodeModifyFlags (dust-kick nodes)
+#include <swr.h>         // playASound
+#include <globals.h>     // someRootNodeChildNodes
+#include <types_enums.h> // swrObjTest_FLAG0_LOCAL, MODELID_dustkick1_vlec
 
-extern FILE* hook_log;
+extern FILE *hook_log;
 }
 
 #include "../hook_helper.h"
@@ -24,7 +24,7 @@ extern FILE* hook_log;
 #include "pod_fx.h"        // pod_fx_on_ground_dust
 #include "pod_edits.h"     // pod_edits_extra_cable_values, pod_edits_fx_points
 #include "pod_wreck.h"     // engines knocked off as debris
-#include "../node_utils.h"  // find_asset_offset (display pod's pilot from its model)
+#include "../node_utils.h" // find_asset_offset (display pod's pilot from its model)
 #include <array>
 #include <cstring>
 
@@ -39,21 +39,21 @@ extern FILE* hook_log;
 // node -> bend amplitude. Holds only the cables curved this update; not frame-gated, so the set
 // stays put while the game is paused (entity updates stop but the scene keeps rendering) and the
 // cables keep their curve. Cleared on track load (swrRace_ClearCableBends) to drop freed nodes.
-static std::unordered_map<const swrModel_Node*, float> cable_bend_by_node;
+static std::unordered_map<const swrModel_Node *, float> cable_bend_by_node;
 // node -> (racer, engine part) for the renderer's cable clearance.
 struct CableOwner {
-    const swrRace* racer;
+    const swrRace *racer;
     int engine_part;// 1..4
     int index;      // 0..3 = part slots 10..13
 };
-static std::unordered_map<const swrModel_Node*, CableOwner> cable_owner_by_node;
+static std::unordered_map<const swrModel_Node *, CableOwner> cable_owner_by_node;
 struct DisplayCable {
-    const swrModel_Node* cockpit;
-    const swrModel_Node* engine;
+    const swrModel_Node *cockpit;
+    const swrModel_Node *engine;
     int pilot;
     int index;
 };
-static std::unordered_map<const swrModel_Node*, DisplayCable> display_cable_by_node;
+static std::unordered_map<const swrModel_Node *, DisplayCable> display_cable_by_node;
 
 // Amplitude A = (1 - (dist/50)^2) * bend, replicating FUN_00481c30:
 //   dist = lodDistance (camera distance); the cable is only curved when 1-(dist/50)^2 >= 0.1,
@@ -61,7 +61,7 @@ static std::unordered_map<const swrModel_Node*, DisplayCable> display_cable_by_n
 //   bend = (turnRate*k > 1) ? min(turnRate*k*0.3, 1.0) : 0.3
 //   k    = -0.03 for cable 10, +0.03 for cable 11 (0x4adb38 / 0x4adb3c), so the two cables
 //          flare in opposite directions as the pod steers.
-static float compute_cable_amplitude(const swrRace* player, float k) {
+static float compute_cable_amplitude(const swrRace *player, float k) {
     const float dist = (float) player->lodDistance;
     const float falloff = 1.0f - (dist / 50.0f) * (dist / 50.0f);
     if (falloff < 0.1f)
@@ -77,22 +77,23 @@ static float compute_cable_amplitude(const swrRace* player, float k) {
 // dereferences the missing engine nodes 3 / 4), so they are placed here instead: the game's own
 // cable builder (swrRace_BuildStretchedQuad, 0x46f0e0), aimed at the right / left engines with the
 // extra pair's values swapped into the pilot's swrRacer_PodVisualData row for the call.
-typedef void(__cdecl* BuildStretchedQuad_t)(const rdMatrix44* cockpit, const rdMatrix44* engine, float mirror_x,
-                                            float mirror_pair, int pilot, rdMatrix44* out);
-typedef void(__cdecl* NodeSetTransform_t)(swrModel_Node* node, const rdMatrix44* m);
-typedef void(__cdecl* NodeGetTransform_t)(const swrModel_Node* node, rdMatrix44* out);
+typedef void(__cdecl *BuildStretchedQuad_t)(const rdMatrix44 *cockpit, const rdMatrix44 *engine,
+                                            float mirror_x, float mirror_pair, int pilot,
+                                            rdMatrix44 *out);
+typedef void(__cdecl *NodeSetTransform_t)(swrModel_Node *node, const rdMatrix44 *m);
+typedef void(__cdecl *NodeGetTransform_t)(const swrModel_Node *node, rdMatrix44 *out);
 
-static bool has_extra_cables(swrModel_Node** nodes) {
+static bool has_extra_cables(swrModel_Node **nodes) {
     return nodes && (nodes[12] || nodes[13]) && !nodes[3] && !nodes[4];
 }
 
-static void place_extra_cables(swrModel_Node** nodes, int pilot, const rdMatrix44& cockpit, const rdMatrix44& engine_r,
-                               const rdMatrix44& engine_l) {
+static void place_extra_cables(swrModel_Node **nodes, int pilot, const rdMatrix44 &cockpit,
+                               const rdMatrix44 &engine_r, const rdMatrix44 &engine_l) {
     if (pilot < 0 || pilot >= 23)
         return;
     float c[3], e[3];
     pod_edits_extra_cable_values(pilot, c, e);
-    float* row = (float*) &swrRacer_PodVisualData[pilot];
+    float *row = (float *) &swrRacer_PodVisualData[pilot];
     float saved[6];
     for (int j = 0; j < 6; j++)
         saved[j] = row[9 + j];// cable cockpit end (9..11), engine end (12..14)
@@ -118,10 +119,11 @@ static void place_extra_cables(swrModel_Node** nodes, int pilot, const rdMatrix4
 // Cables with their own ends (the pod editor's "cable<N> cockpit / engine" lines): rebuilt with the
 // game's cable builder from those values (unmirrored), replacing the shared, mirrored ones for that
 // cable only. `engines` = the matrices of the engine each cable runs to (cables 10..13).
-static void place_own_cables(swrModel_Node** nodes, int pilot, const rdMatrix44& cockpit, const rdMatrix44* engines[4]) {
+static void place_own_cables(swrModel_Node **nodes, int pilot, const rdMatrix44 &cockpit,
+                             const rdMatrix44 *engines[4]) {
     if (pilot < 0 || pilot >= 23)
         return;
-    float* row = (float*) &swrRacer_PodVisualData[pilot];
+    float *row = (float *) &swrRacer_PodVisualData[pilot];
     float saved[6];
     for (int j = 0; j < 6; j++)
         saved[j] = row[9 + j];
@@ -131,7 +133,8 @@ static void place_own_cables(swrModel_Node** nodes, int pilot, const rdMatrix44&
         if (nodes[10 + i] == nullptr || engines[i] == nullptr)
             continue;
         float c[3], e[3];
-        const bool own_c = pod_edits_cable_end(pilot, i, 0, c), own_e = pod_edits_cable_end(pilot, i, 1, e);
+        const bool own_c = pod_edits_cable_end(pilot, i, 0, c),
+                   own_e = pod_edits_cable_end(pilot, i, 1, e);
         if (!own_c && !own_e)
             continue;
         // The shared values for whichever end isn't its own, mirrored as the game would for it.
@@ -153,8 +156,8 @@ static void place_own_cables(swrModel_Node** nodes, int pilot, const rdMatrix44&
         row[9 + j] = saved[j];
 }
 
-void swrRace_PoddAnimateVariousThings_delta(swrRace* player) {
-    swrModel_Node** nodes = player->partNodes;
+void swrRace_PoddAnimateVariousThings_delta(swrRace *player) {
+    swrModel_Node **nodes = player->partNodes;
     const bool extra = has_extra_cables(nodes);
     if (extra) {
         // The game builds cables 12 / 13 towards the second engine pair: keep that finite.
@@ -165,22 +168,26 @@ void swrRace_PoddAnimateVariousThings_delta(swrRace* player) {
     if (!nodes)
         return;
     if (extra && player->lodDistance <= 75 && player->score_ptr && player->score_ptr->pilotId)
-        place_extra_cables(nodes, *player->score_ptr->pilotId, player->cockpitXf, player->engineXfR, player->engineXfL);
+        place_extra_cables(nodes, *player->score_ptr->pilotId, player->cockpitXf, player->engineXfR,
+                           player->engineXfL);
     if (player->lodDistance <= 75 && player->score_ptr && player->score_ptr->pilotId) {
         const bool four = nodes[3] && nodes[4];
-        const rdMatrix44* engines[4] = {&player->engineXfR, &player->engineXfL, four ? &player->engineXfR2 : &player->engineXfR,
+        const rdMatrix44 *engines[4] = {&player->engineXfR, &player->engineXfL,
+                                        four ? &player->engineXfR2 : &player->engineXfR,
                                         four ? &player->engineXfL2 : &player->engineXfL};
         place_own_cables(nodes, *player->score_ptr->pilotId, player->cockpitXf, engines);
     }
-    pod_wreck_frame(player);       // knocked-off engines: debris, and what hung off them hidden
-    pod_edits_place_trails(player);// extra exhaust trails, right after the game placed the stock ones
+    pod_wreck_frame(player);// knocked-off engines: debris, and what hung off them hidden
+    pod_edits_place_trails(
+        player);// extra exhaust trails, right after the game placed the stock ones
 
     // Neva Kee's pod has fused engines and no energy binder, but the game still places and draws
     // the binder beam (partNodes 6..9: the two beam transforms and their scale matrices) somewhere
     // off in the level. swrRace_UpdateEnergyBinder toggles those nodes' visibility from inside the
     // original above, so hide them here, after it, every frame.
     constexpr int kPilotNevaKee = 0xe;// score_ptr->pilotId 0xe = Neva Kee (fused engines)
-    if (player->score_ptr && player->score_ptr->pilotId && *player->score_ptr->pilotId == kPilotNevaKee)
+    if (player->score_ptr && player->score_ptr->pilotId &&
+        *player->score_ptr->pilotId == kPilotNevaKee)
         for (int i = 6; i <= 9; i++)
             if (nodes[i])
                 nodes[i]->flags_1 &= ~0x2u;// 0x2 = visible
@@ -192,7 +199,7 @@ void swrRace_PoddAnimateVariousThings_delta(swrRace* player) {
     const float k[4] = {-0.03f, 0.03f, -0.03f, 0.03f};
     const bool four = nodes[3] && nodes[4];
     for (int i = 0; i < 4; i++) {
-        swrModel_Node* node = nodes[10 + i];
+        swrModel_Node *node = nodes[10 + i];
         if (!node)
             continue;
         // The engine this cable runs to: 10 / 11 right / left, 12 / 13 the second pair (or, on a
@@ -214,13 +221,13 @@ void swrRace_PoddAnimateVariousThings_delta(swrRace* player) {
 // falloff is 1 and the cable amplitude is exactly that value). Register those cables so the GL
 // path bends them too. Not reimplemented in src: declared (swrRace_AnimateDisplayPod_ADDR +
 // prototype) in swrObj.h, so call the original through its address via this typedef.
-typedef void(__cdecl* swrRace_AnimateDisplayPod_t)(swrModel_Node** nodes, void* transform, int a3,
+typedef void(__cdecl *swrRace_AnimateDisplayPod_t)(swrModel_Node **nodes, void *transform, int a3,
                                                    float a4, float a5, float a6, float a7,
                                                    int animated, float a9, float a10);
 
 // The display pod's pilot: the display code keeps it in node slot 60; if that isn't a pilot
 // index, find the pilot whose pod model the cockpit / cable nodes come from.
-static int display_pod_pilot(swrModel_Node** nodes) {
+static int display_pod_pilot(swrModel_Node **nodes) {
     const int p = (int) (intptr_t) nodes[60];
     if (p >= 0 && p < 23)
         return p;
@@ -230,20 +237,21 @@ static int display_pod_pilot(swrModel_Node** nodes) {
         if (nodes[slot] == nullptr || !find_asset_offset(nodes[slot], &id, &off))
             continue;
         for (int pilot = 0; pilot < 23; pilot++)
-            if (swrRacer_PodData[pilot].pod_modelID == id || swrRacer_PodData[pilot].pod_alt_modelID == id)
+            if (swrRacer_PodData[pilot].pod_modelID == id ||
+                swrRacer_PodData[pilot].pod_alt_modelID == id)
                 return pilot;
     }
     return -1;
 }
 
-void __cdecl swrRace_AnimateDisplayPod_delta(swrModel_Node** nodes, void* transform, int a3,
+void __cdecl swrRace_AnimateDisplayPod_delta(swrModel_Node **nodes, void *transform, int a3,
                                              float a4, float a5, float a6, float a7, int animated,
                                              float a9, float a10) {
     // An extra cable pair on a 2-engine pod: the display code would read engine nodes 3 / 4 for
     // cables 12 / 13 (null here), so hide them from it and place them ourselves afterwards.
     const bool extra = has_extra_cables(nodes);
-    swrModel_Node* saved12 = extra ? nodes[12] : nullptr;
-    swrModel_Node* saved13 = extra ? nodes[13] : nullptr;
+    swrModel_Node *saved12 = extra ? nodes[12] : nullptr;
+    swrModel_Node *saved13 = extra ? nodes[13] : nullptr;
     if (extra)
         nodes[12] = nodes[13] = nullptr;
     hook_call_original((swrRace_AnimateDisplayPod_t) swrRace_AnimateDisplayPod_ADDR, nodes,
@@ -277,7 +285,8 @@ void __cdecl swrRace_AnimateDisplayPod_delta(swrModel_Node** nodes, void* transf
                 if (nodes[10 + i] == nullptr || (i >= 2 && !four))
                     continue;// (extra cables are placed below)
                 rdMatrix44 out;
-                build(&cockpit, &eng[i], (i % 2) ? -1.0f : 1.0f, i < 2 ? 1.0f : -1.0f, dpilot, &out);
+                build(&cockpit, &eng[i], (i % 2) ? -1.0f : 1.0f, i < 2 ? 1.0f : -1.0f, dpilot,
+                      &out);
                 set(nodes[10 + i], &out);
             }
         }
@@ -298,7 +307,8 @@ void __cdecl swrRace_AnimateDisplayPod_delta(swrModel_Node** nodes, void* transf
         // Shown / hidden with the stock cable on the same side (the display code only manages 10 / 11).
         for (int k = 0; k < 2; k++)
             if (nodes[12 + k] && nodes[10 + k])
-                nodes[12 + k]->flags_1 = (nodes[12 + k]->flags_1 & ~0x2u) | (nodes[10 + k]->flags_1 & 0x2u);
+                nodes[12 + k]->flags_1 =
+                    (nodes[12 + k]->flags_1 & ~0x2u) | (nodes[10 + k]->flags_1 & 0x2u);
     }
     if (nodes[5] && nodes[1] && nodes[2]) {
         // Cables with their own ends, in the display pod's node transforms.
@@ -309,7 +319,8 @@ void __cdecl swrRace_AnimateDisplayPod_delta(swrModel_Node** nodes, void* transf
             if (nodes[1 + k])
                 get(nodes[1 + k], &eng[k]);
         const bool four = nodes[3] && nodes[4];
-        const rdMatrix44* engines[4] = {&eng[0], &eng[1], four ? &eng[2] : &eng[0], four ? &eng[3] : &eng[1]};
+        const rdMatrix44 *engines[4] = {&eng[0], &eng[1], four ? &eng[2] : &eng[0],
+                                        four ? &eng[3] : &eng[1]};
         place_own_cables(nodes, display_pod_pilot(nodes), cockpit, engines);
     }
     if (thick_x > 1e-6f && thick_z > 1e-6f)
@@ -320,7 +331,9 @@ void __cdecl swrRace_AnimateDisplayPod_delta(swrModel_Node** nodes, void* transf
             ((NodeGetTransform_t) swrModel_NodeGetTransform_ADDR)(nodes[i], &m);
             const float lx = std::sqrt(m.vA.x * m.vA.x + m.vA.y * m.vA.y + m.vA.z * m.vA.z);
             const float lz = std::sqrt(m.vC.x * m.vC.x + m.vC.y * m.vC.y + m.vC.z * m.vC.z);
-            if (lx < 1e-6f || lz < 1e-6f || (std::fabs(lx - thick_x) < 1e-4f * thick_x && std::fabs(lz - thick_z) < 1e-4f * thick_z))
+            if (lx < 1e-6f || lz < 1e-6f ||
+                (std::fabs(lx - thick_x) < 1e-4f * thick_x &&
+                 std::fabs(lz - thick_z) < 1e-4f * thick_z))
                 continue;
             const float sx = thick_x / lx, sz = thick_z / lz;
             m.vA = {m.vA.x * sx, m.vA.y * sx, m.vA.z * sx, m.vA.w};
@@ -353,9 +366,9 @@ void __cdecl swrRace_AnimateDisplayPod_delta(swrModel_Node** nodes, void* transf
 // per-player by nature -- it governs collisions on OUR machine -- so if everyone in a lobby enables
 // it, nobody collides. Not reimplemented in src (declared in swrRace.h), so the original is called
 // back through its address via this typedef.
-typedef void(__cdecl* swrRace_ResolvePodCollision_t)(swrRace* player);
+typedef void(__cdecl *swrRace_ResolvePodCollision_t)(swrRace *player);
 
-void __cdecl swrRace_ResolvePodCollision_delta(swrRace* player) {
+void __cdecl swrRace_ResolvePodCollision_delta(swrRace *player) {
     if (imgui_state.mp_disable_collision && multiplayer_enabled != 0 && player != nullptr) {
         // Mirror the original's "no pod nearby" outcome: it always clears speedLoss before the
         // collision test, so do the same here instead of leaving a stale value from a prior hit.
@@ -377,10 +390,12 @@ void __cdecl swrRace_ResolvePodCollision_delta(swrRace* player) {
 // Keep the AI dust VISUAL but stop it breaking the player's: enlarge the Toss pool (below) so AI dust
 // no longer starves it, suppress the splash SOUND for non-local pods, and keep a small reserve as
 // insurance for the local player on a fully-saturated grid.
-static const int DUST_SPLASH_SOUND_ID = 0x45; // ground dust/splash loop sound id (see the function above)
-static const int TOSS_EVENT = 0x546f7373;     // 'Toss' - the dust-kick entity pool
-static const int SWR_OBJ_FLAG_FREE = 0x100;   // swrObj.flags: slot is free/unused (see swrEvent_AllocObj)
-static const int DUST_LOCAL_RESERVE_SLOTS = 4; // Toss slots kept free for local player(s)
+static const int DUST_SPLASH_SOUND_ID =
+    0x45;// ground dust/splash loop sound id (see the function above)
+static const int TOSS_EVENT = 0x546f7373;// 'Toss' - the dust-kick entity pool
+static const int SWR_OBJ_FLAG_FREE =
+    0x100;// swrObj.flags: slot is free/unused (see swrEvent_AllocObj)
+static const int DUST_LOCAL_RESERVE_SLOTS = 4;// Toss slots kept free for local player(s)
 
 static bool g_suppress_dust_splash_sound = false;
 
@@ -388,17 +403,17 @@ static bool g_suppress_dust_splash_sound = false;
 static int count_free_toss_slots() {
     int free_slots = 0;
     for (int i = 0;; i++) {
-        void* obj = swrEvent_GetItem(TOSS_EVENT, i);
+        void *obj = swrEvent_GetItem(TOSS_EVENT, i);
         if (obj == nullptr)
             break;// past the end of the pool
-        if ((((swrObj*) obj)->flags & SWR_OBJ_FLAG_FREE) != 0)
+        if ((((swrObj *) obj)->flags & SWR_OBJ_FLAG_FREE) != 0)
             free_slots++;
     }
     return free_slots;
 }
 
 // playASound is dormant (reverse-hooked); the original .text runs and is reached via its address.
-typedef void(__cdecl* playASound_t)(int, short, float, float, int);
+typedef void(__cdecl *playASound_t)(int, short, float, float, int);
 
 void __cdecl playASound_delta(int sound_id, short priority, float volume, float pitch, int flags) {
     // Drop the ground-dust splash sound while a non-local pod is spawning its dust kick (flag set by
@@ -409,21 +424,24 @@ void __cdecl playASound_delta(int sound_id, short priority, float volume, float 
     hook_call_original((playASound_t) playASound_ADDR, sound_id, priority, volume, pitch, flags);
 }
 
-typedef void(__cdecl* swrRace_SpawnGroundDustKick_t)(swrRace*, float*, float, float, float,
-                                                           float, int);
+typedef void(__cdecl *swrRace_SpawnGroundDustKick_t)(swrRace *, float *, float, float, float, float,
+                                                     int);
 
-static void spawn_ground_dust_kick(swrRace* player, float* transform, float sx, float sy, float sz,
+static void spawn_ground_dust_kick(swrRace *player, float *transform, float sx, float sy, float sz,
                                    float param_6, int param_7);
 
 // A direction turned by Euler angles (degrees, about the frame's x, then y, then z axes).
-static rdVector3 turn_in_frame(const rdMatrix44& f, rdVector3 d, float rx, float ry, float rz) {
-    rdVector3 ax[3] = {{f.vA.x, f.vA.y, f.vA.z}, {f.vB.x, f.vB.y, f.vB.z}, {f.vC.x, f.vC.y, f.vC.z}};
-    for (rdVector3& a: ax) {
+static rdVector3 turn_in_frame(const rdMatrix44 &f, rdVector3 d, float rx, float ry, float rz) {
+    rdVector3 ax[3] = {{f.vA.x, f.vA.y, f.vA.z},
+                       {f.vB.x, f.vB.y, f.vB.z},
+                       {f.vC.x, f.vC.y, f.vC.z}};
+    for (rdVector3 &a: ax) {
         const float l = std::sqrt(a.x * a.x + a.y * a.y + a.z * a.z);
         if (l > 1e-6f)
             a = {a.x / l, a.y / l, a.z / l};
     }
-    float l[3] = {d.x * ax[0].x + d.y * ax[0].y + d.z * ax[0].z, d.x * ax[1].x + d.y * ax[1].y + d.z * ax[1].z,
+    float l[3] = {d.x * ax[0].x + d.y * ax[0].y + d.z * ax[0].z,
+                  d.x * ax[1].x + d.y * ax[1].y + d.z * ax[1].z,
                   d.x * ax[2].x + d.y * ax[2].y + d.z * ax[2].z};
     const float deg = 3.14159265f / 180.0f;
     auto rot = [&](int i, int j, float a) {// rotate the (i, j) plane
@@ -434,35 +452,37 @@ static rdVector3 turn_in_frame(const rdMatrix44& f, rdVector3 d, float rx, float
     rot(1, 2, rx);// about x
     rot(2, 0, ry);// about y
     rot(0, 1, rz);// about z
-    return {l[0] * ax[0].x + l[1] * ax[1].x + l[2] * ax[2].x, l[0] * ax[0].y + l[1] * ax[1].y + l[2] * ax[2].y,
+    return {l[0] * ax[0].x + l[1] * ax[1].x + l[2] * ax[2].x,
+            l[0] * ax[0].y + l[1] * ax[1].y + l[2] * ax[2].y,
             l[0] * ax[0].z + l[1] * ax[1].z + l[2] * ax[2].z};
 }
 
 // An engine side's frame applied to a point of the pod editor's (that engine's own frame).
-static rdVector3 engine_point(const swrRace* player, int side, const std::array<float, 4>& p) {
-    const rdMatrix44& e = side == 0 ? player->engineXfR : player->engineXfL;
-    return {e.vD.x + e.vA.x * p[0] + e.vB.x * p[1] + e.vC.x * p[2], e.vD.y + e.vA.y * p[0] + e.vB.y * p[1] + e.vC.y * p[2],
+static rdVector3 engine_point(const swrRace *player, int side, const std::array<float, 4> &p) {
+    const rdMatrix44 &e = side == 0 ? player->engineXfR : player->engineXfL;
+    return {e.vD.x + e.vA.x * p[0] + e.vB.x * p[1] + e.vC.x * p[2],
+            e.vD.y + e.vA.y * p[0] + e.vB.y * p[1] + e.vC.y * p[2],
             e.vD.z + e.vA.z * p[0] + e.vB.z * p[1] + e.vC.z * p[2]};
 }
-static int pilot_of(const swrRace* player) {
-    return (player && player->score_ptr && player->score_ptr->pilotId) ? *player->score_ptr->pilotId : -1;
+static int pilot_of(const swrRace *player) {
+    return (player && player->score_ptr && player->score_ptr->pilotId) ? *player->score_ptr->pilotId
+                                                                       : -1;
 }
 
-void __cdecl swrRace_SpawnGroundDustKick_delta(swrRace* player, float* transform, float sx,
-                                                     float sy, float sz, float param_6,
-                                                     int param_7) {
+void __cdecl swrRace_SpawnGroundDustKick_delta(swrRace *player, float *transform, float sx,
+                                               float sy, float sz, float param_6, int param_7) {
     // Pod FX dust clouds key off the same ground contact (before any pool-reserve early-out).
     pod_fx_on_ground_dust(player, transform);
     // The pod editor's dust spots: the game kicks dust once per engine, from that engine's shadow
     // (shadowXf1 = right, shadowXf2 = left); spawn it at each of that engine's spots instead, on the
     // same ground height.
-    const int side = player == nullptr ? -1
-                     : transform == (float*) &player->shadowXf1 ? 0
-                     : transform == (float*) &player->shadowXf2 ? 1
+    const int side = player == nullptr                           ? -1
+                     : transform == (float *) &player->shadowXf1 ? 0
+                     : transform == (float *) &player->shadowXf2 ? 1
                                                                  : -1;
     if (side >= 0) {
-        if (const auto* spots = pod_edits_fx_points(pilot_of(player), 2, side)) {
-            for (const auto& p: *spots) {
+        if (const auto *spots = pod_edits_fx_points(pilot_of(player), 2, side)) {
+            for (const auto &p: *spots) {
                 rdMatrix44 m;
                 memcpy(&m, transform, sizeof(m));
                 const rdVector3 w = engine_point(player, side, p);
@@ -476,7 +496,7 @@ void __cdecl swrRace_SpawnGroundDustKick_delta(swrRace* player, float* transform
     spawn_ground_dust_kick(player, transform, sx, sy, sz, param_6, param_7);
 }
 
-static void spawn_ground_dust_kick(swrRace* player, float* transform, float sx, float sy, float sz,
+static void spawn_ground_dust_kick(swrRace *player, float *transform, float sx, float sy, float sz,
                                    float param_6, int param_7) {
     const bool is_local = player != nullptr && (player->flags0 & swrObjTest_FLAG0_LOCAL) != 0;
 
@@ -486,15 +506,14 @@ static void spawn_ground_dust_kick(swrRace* player, float* transform, float sx, 
             return;
         // Keep the AI dust visual, but silence its splash sound for the duration of this call.
         g_suppress_dust_splash_sound = true;
-        hook_call_original(
-            (swrRace_SpawnGroundDustKick_t) swrRace_SpawnGroundDustKick_ADDR, player,
-            transform, sx, sy, sz, param_6, param_7);
+        hook_call_original((swrRace_SpawnGroundDustKick_t) swrRace_SpawnGroundDustKick_ADDR, player,
+                           transform, sx, sy, sz, param_6, param_7);
         g_suppress_dust_splash_sound = false;
         return;
     }
 
-    hook_call_original((swrRace_SpawnGroundDustKick_t) swrRace_SpawnGroundDustKick_ADDR,
-                       player, transform, sx, sy, sz, param_6, param_7);
+    hook_call_original((swrRace_SpawnGroundDustKick_t) swrRace_SpawnGroundDustKick_ADDR, player,
+                       transform, sx, sy, sz, param_6, param_7);
 }
 
 // --- The game's engine damage smoke / fire at the pod editor's fire spots ---------------------------
@@ -503,29 +522,32 @@ static void spawn_ground_dust_kick(swrRace* player, float* transform, float sx, 
 // (velocity -20 x its forward row), its lifetime topped up to 5 s each frame. With the pod's
 // "firespot" edits the first spot of each engine carries that emitter, and every further spot gets
 // one of ours, kept alive and placed the same way while that engine burns.
-typedef void(__cdecl* swrRace_UpdateEngineDamageFX_t)(swrRace*);
-typedef swrObjSmok*(__cdecl* SmokSpawn_t)(int type, int flags, float lifetime, rdVector3* pos, float scale);
-typedef void(__cdecl* SmokSetVec_t)(swrObjSmok*, rdVector3*);
-typedef void(__cdecl* SmokSetLifetime_t)(swrObjSmok*, float);
-typedef void(__cdecl* SmokSetOwner_t)(swrObjSmok*, swrObjSmok**);
+typedef void(__cdecl *swrRace_UpdateEngineDamageFX_t)(swrRace *);
+typedef swrObjSmok *(__cdecl *SmokSpawn_t)(int type, int flags, float lifetime, rdVector3 *pos,
+                                           float scale);
+typedef void(__cdecl *SmokSetVec_t)(swrObjSmok *, rdVector3 *);
+typedef void(__cdecl *SmokSetLifetime_t)(swrObjSmok *, float);
+typedef void(__cdecl *SmokSetOwner_t)(swrObjSmok *, swrObjSmok **);
 
 namespace {
     constexpr int kMaxExtraFire = 8;
     struct ExtraFire {
-        swrObjSmok* smoke[2][kMaxExtraFire] = {};// [game slot][spot - 1]; nulled by the game when they die
+        swrObjSmok *smoke[2][kMaxExtraFire] =
+            {};// [game slot][spot - 1]; nulled by the game when they die
     };
     // Node-based: the addresses handed to swrObjSmok_SetOwnerHandle stay valid (never erased).
-    std::unordered_map<const swrRace*, ExtraFire> g_extra_fire;
+    std::unordered_map<const swrRace *, ExtraFire> g_extra_fire;
 }// namespace
 
-typedef void(__cdecl* swrRace_HandleDeathExplosion_t)(swrRace* player, int arg);
-void __cdecl swrRace_HandleDeathExplosion_delta(swrRace* player, int arg) {
+typedef void(__cdecl *swrRace_HandleDeathExplosion_t)(swrRace *player, int arg);
+void __cdecl swrRace_HandleDeathExplosion_delta(swrRace *player, int arg) {
     pod_wreck_before_death_explosion(player);
-    hook_call_original((swrRace_HandleDeathExplosion_t) swrRace_HandleDeathExplosion_ADDR, player, arg);
+    hook_call_original((swrRace_HandleDeathExplosion_t) swrRace_HandleDeathExplosion_ADDR, player,
+                       arg);
 }
 
-typedef void(__cdecl* swrObjTest_F3_t)(swrRace* player);
-void __cdecl swrObjTest_F3_delta(swrRace* player) {
+typedef void(__cdecl *swrObjTest_F3_t)(swrRace *player);
+void __cdecl swrObjTest_F3_delta(swrRace *player) {
     hook_call_original((swrObjTest_F3_t) swrObjTest_F3_ADDR, player);
     pod_wreck_after_f3(player);
     // Neva Kee's pod has fused engines and no binder, but the game still places its binder beam
@@ -537,8 +559,8 @@ void __cdecl swrObjTest_F3_delta(swrRace* player) {
                 player->partNodes[p]->flags_1 &= ~0x2u;
 }
 
-typedef void(__cdecl* swrRace_Explode_t)(swrRace* player, int side);
-void __cdecl swrRace_Explode_delta(swrRace* player, int side) {
+typedef void(__cdecl *swrRace_Explode_t)(swrRace *player, int side);
+void __cdecl swrRace_Explode_delta(swrRace *player, int side) {
     side &= 0xff;// a char argument
     // Who blew it: the engine-damage check (its call returns to 0x46aeac), or a crash
     // (swrRace_DeathSpeed, the track's kill triggers).
@@ -547,13 +569,14 @@ void __cdecl swrRace_Explode_delta(swrRace* player, int side) {
         return;// a survivable engine loss, handled there
     // Only the call that actually sets it off counts: once exploding, the game ignores repeats (a
     // second wall hit in the spin, the damage check), and so must we.
-    const bool was_exploding = player != nullptr && (player->flags1 & swrObjTest_FLAG1_EXPLODING) != 0;
+    const bool was_exploding =
+        player != nullptr && (player->flags1 & swrObjTest_FLAG1_EXPLODING) != 0;
     hook_call_original((swrRace_Explode_t) swrRace_Explode_ADDR, player, side);
     if (!was_exploding)
         pod_wreck_after_explode(player, side, crash);
 }
 
-void __cdecl swrRace_UpdateEngineDamageFX_delta(swrRace* player) {
+void __cdecl swrRace_UpdateEngineDamageFX_delta(swrRace *player) {
     hook_call_original((swrRace_UpdateEngineDamageFX_t) swrRace_UpdateEngineDamageFX_ADDR, player);
     pod_wreck_after_damage_fx(player);
     if (player == nullptr || player->partNodes == nullptr)
@@ -567,19 +590,19 @@ void __cdecl swrRace_UpdateEngineDamageFX_delta(swrRace* player) {
     for (int slot = 0; slot < 2; slot++) {
         const int side = slot == 0 ? 1 : 0;// edits: 0 = right engine
         // The pod editor's effects.gameFire points (else the stock spot) and effects.gameFireStreak.
-        const auto* spots = pod_edits_fx_points(pilot, 3, side);
+        const auto *spots = pod_edits_fx_points(pilot, 3, side);
         float streak[4] = {1.0f, 0.0f, 0.0f, 0.0f};
         const bool has_streak = pod_edits_gamefire_streak(pilot, streak);
         if (spots == nullptr && !has_streak)
             continue;
-        const rdMatrix44& e = side == 0 ? player->engineXfR : player->engineXfL;
+        const rdMatrix44 &e = side == 0 ? player->engineXfR : player->engineXfL;
         rdVector3 vel = {-20.0f * e.vB.x, -20.0f * e.vB.y, -20.0f * e.vB.z};
         if (has_streak) {
             const float mirror = side == 1 ? -1.0f : 1.0f;// the left engine's turns mirrored
             vel = turn_in_frame(e, vel, streak[1], streak[2] * mirror, streak[3] * mirror);
             vel = {vel.x * streak[0], vel.y * streak[0], vel.z * streak[0]};
         }
-        swrObjSmok* game = player->engineDamageSmoke[slot];
+        swrObjSmok *game = player->engineDamageSmoke[slot];
         if (game != nullptr) {
             if (spots != nullptr && !spots->empty()) {
                 rdVector3 p = engine_point(player, side, (*spots)[0]);
@@ -589,9 +612,9 @@ void __cdecl swrRace_UpdateEngineDamageFX_delta(swrRace* player) {
         }
         if (spots == nullptr)
             continue;
-        ExtraFire& ex = g_extra_fire[player];
+        ExtraFire &ex = g_extra_fire[player];
         for (int i = 0; i < kMaxExtraFire; i++) {
-            swrObjSmok*& h = ex.smoke[slot][i];
+            swrObjSmok *&h = ex.smoke[slot][i];
             const bool want = game != nullptr && (size_t) i + 1 < spots->size();
             if (!want) {
                 if (h != nullptr)
@@ -627,11 +650,11 @@ void __cdecl swrRace_UpdateEngineDamageFX_delta(swrRace* player) {
 // and their trails gap while the (unchecked) player stays smooth. More headroom keeps AI continuous.
 static const int DUST_POOL_SIZE = 128;
 static swrModel_Node g_dustWrappers[DUST_POOL_SIZE * 4];
-static swrModel_Node* g_dustChildNodes[DUST_POOL_SIZE];
-static swrModel_Node* g_dustChildArray2[DUST_POOL_SIZE];
+static swrModel_Node *g_dustChildNodes[DUST_POOL_SIZE];
+static swrModel_Node *g_dustChildArray2[DUST_POOL_SIZE];
 static swrModel_Node g_dustRootNode;
 
-bool swrRace_IsDustKickNode(const swrModel_Node* node) {
+bool swrRace_IsDustKickNode(const swrModel_Node *node) {
     return node >= &g_dustWrappers[0] && node < &g_dustWrappers[DUST_POOL_SIZE * 4];
 }
 
@@ -642,12 +665,12 @@ void swrObjToss_AddDustKickModelsToScene_delta() {
     for (int i = 0; i < DUST_POOL_SIZE; i++) {
         // Load through the delta so the model registers its asset range like every other GL-path
         // model (the stock function calls swrModel_LoadFromId, which is detoured to this).
-        swrModel_Header* header = swrModel_LoadFromId_delta(MODELID_dustkick1_vlec);
+        swrModel_Header *header = swrModel_LoadFromId_delta(MODELID_dustkick1_vlec);
         if (header == nullptr) {
             g_dustChildNodes[i] = nullptr;
             continue;
         }
-        swrModel_Node* wrapper = &g_dustWrappers[i * 4];
+        swrModel_Node *wrapper = &g_dustWrappers[i * 4];
         swrModel_NodeInit(wrapper, NODE_TRANSFORMED_WITH_PIVOT);
         wrapper->num_children = 1;
         wrapper->children.nodes = &g_dustChildArray2[i];
@@ -676,12 +699,12 @@ void swrObjToss_AddDustKickModelsToScene_delta() {
 //
 // Local pods too: their physics gates already bypass lodDistance, so for them this only keeps the
 // distance-gated cosmetics (shadows past 100, cables, hover) when a far camera pulls away.
-static const int FAR_AI_GROUND_CLAMP = 90;     // treat a widened pod as this camera distance
-static const int FAR_AI_GROUND_RADIUS = 20000; // only widen pods within this real distance
+static const int FAR_AI_GROUND_CLAMP = 90;    // treat a widened pod as this camera distance
+static const int FAR_AI_GROUND_RADIUS = 20000;// only widen pods within this real distance
 
-typedef void(__cdecl* swrObjTest_F0_t)(swrRace*);
+typedef void(__cdecl *swrObjTest_F0_t)(swrRace *);
 
-void __cdecl swrObjTest_F0_delta(swrRace* player) {
+void __cdecl swrObjTest_F0_delta(swrRace *player) {
     hook_call_original((swrObjTest_F0_t) swrObjTest_F0_ADDR, player);
     if (player != nullptr && player->lodDistance > FAR_AI_GROUND_CLAMP &&
         player->lodDistance < FAR_AI_GROUND_RADIUS) {
@@ -696,12 +719,14 @@ void __cdecl swrObjTest_F0_delta(swrRace* player) {
 // original runs (a post-hook set, or a set inside BoostCharge, is too late for the snapshot). That
 // gives "boost at any speed". "No charge timer" pushes the boost charge timer past the ~1s stock
 // hold (boostIndicatorStatus 1 == charging) so BoostCharge advances it to ready immediately.
-typedef void(__cdecl* swrRace_UpdatePlayerControl_t)(swrRace* player);
+typedef void(__cdecl *swrRace_UpdatePlayerControl_t)(swrRace *player);
 
-static const uint32_t BOOST_INDICATOR_CHARGING = 1;   // boostIndicatorStatus: 0 not ready, 1 charging, 2 ready
-static const float BOOST_CHARGE_SKIP_SECONDS = 2.0f;  // > the ~1s stock charge hold, so it reads ready at once
+static const uint32_t BOOST_INDICATOR_CHARGING =
+    1;// boostIndicatorStatus: 0 not ready, 1 charging, 2 ready
+static const float BOOST_CHARGE_SKIP_SECONDS =
+    2.0f;// > the ~1s stock charge hold, so it reads ready at once
 
-void __cdecl swrRace_UpdatePlayerControl_delta(swrRace* player) {
+void __cdecl swrRace_UpdatePlayerControl_delta(swrRace *player) {
     if (player != nullptr && imgui_state.cheats_enabled &&
         (player->flags0 & swrObjTest_FLAG0_LOCAL) != 0) {
         if (imgui_state.cheat_boost_any_speed)
@@ -719,11 +744,11 @@ void __cdecl swrRace_UpdatePlayerControl_delta(swrRace* player) {
 // check), so it can't be poked directly. Tilt reads speedValue only for that gate, so lift it for
 // the single call and restore it untouched afterwards. swrRace_Tilt is reimplemented (reverse-hooked)
 // in src, so it's force-hooked at its raw address like swrObjTest_F0 -- see renderer_hook.cpp.
-typedef void(__cdecl* swrRace_Tilt_t)(swrRace* player, float b);
+typedef void(__cdecl *swrRace_Tilt_t)(swrRace *player, float b);
 
 static const float TILT_GATE_BYPASS_SPEED = 1000.0f;// any value clear of the ~200 stock tilt gate
 
-void __cdecl swrRace_Tilt_delta(swrRace* player, float b) {
+void __cdecl swrRace_Tilt_delta(swrRace *player, float b) {
     if (player != nullptr && imgui_state.cheats_enabled && imgui_state.cheat_tilt_any_speed &&
         (player->flags0 & swrObjTest_FLAG0_LOCAL) != 0) {
         const float saved = player->speedValue;
@@ -748,9 +773,10 @@ void __cdecl swrRace_Tilt_delta(swrRace* player, float b) {
 bool swrRace_tractionDtCorrect = true;
 float swrRace_tractionReferenceHz = 60.0f;
 
-typedef void(__cdecl* swrRace_ApplyTraction_t)(swrRace* player, float b, rdVector3* c, rdVector3* d);
+typedef void(__cdecl *swrRace_ApplyTraction_t)(swrRace *player, float b, rdVector3 *c,
+                                               rdVector3 *d);
 
-void __cdecl swrRace_ApplyTraction_delta(swrRace* player, float b, rdVector3* c, rdVector3* d) {
+void __cdecl swrRace_ApplyTraction_delta(swrRace *player, float b, rdVector3 *c, rdVector3 *d) {
     if (!swrRace_tractionDtCorrect || player == nullptr || c == nullptr || d == nullptr) {
         hook_call_original((swrRace_ApplyTraction_t) swrRace_ApplyTraction_ADDR, player, b, c, d);
         return;
@@ -759,7 +785,8 @@ void __cdecl swrRace_ApplyTraction_delta(swrRace* player, float b, rdVector3* c,
     const float grip = player->podStats.antiSkid * player->surfaceGripFactor * player->slide2;
     float traction = (1.0f - grip * grip) * 0.99666601f;
     if (1.0f < player->paceMultiplier)
-        traction = player->paceMultiplier <= 2.0f ? (2.0f - player->paceMultiplier) * traction : 0.0f;
+        traction =
+            player->paceMultiplier <= 2.0f ? (2.0f - player->paceMultiplier) * traction : 0.0f;
     const rdVector3 desired = {c->x * b, c->y * b, c->z * b};
 
     hook_call_original((swrRace_ApplyTraction_t) swrRace_ApplyTraction_ADDR, player, b, c, d);
@@ -771,7 +798,7 @@ void __cdecl swrRace_ApplyTraction_delta(swrRace* player, float b, rdVector3* c,
     if (std::fabs(k - 1.0f) < 1e-4f)
         return;// running at the reference rate: identical to vanilla
     const float ratio = std::pow(traction, k) / traction;
-    rdVector3& v = player->velocityDir;
+    rdVector3 &v = player->velocityDir;
     v.x = desired.x + (v.x - desired.x) * ratio;
     v.y = desired.y + (v.y - desired.y) * ratio;
     v.z = desired.z + (v.z - desired.z) * ratio;
@@ -785,7 +812,8 @@ void __cdecl swrRace_ApplyTraction_delta(swrRace* player, float b, rdVector3* c,
     }
 }
 
-bool swrRace_GetCableOwner(const swrModel_Node* node, const swrRace** racer, int* engine_part, int* index) {
+bool swrRace_GetCableOwner(const swrModel_Node *node, const swrRace **racer, int *engine_part,
+                           int *index) {
     const auto it = cable_owner_by_node.find(node);
     if (it == cable_owner_by_node.end())
         return false;
@@ -796,24 +824,24 @@ bool swrRace_GetCableOwner(const swrModel_Node* node, const swrRace** racer, int
     return true;
 }
 
-float swrRace_GetCableBendAmplitude(const swrModel_Node* node) {
+float swrRace_GetCableBendAmplitude(const swrModel_Node *node) {
     if (!node)
         return -1.0f;
     const auto it = cable_bend_by_node.find(node);
     return it == cable_bend_by_node.end() ? -1.0f : it->second;
 }
 
-bool swrRace_GetDisplayCable(const swrModel_Node* node, int* pilot, int* index, rdMatrix44* cable,
-                             rdMatrix44* cockpit, rdMatrix44* engine) {
+bool swrRace_GetDisplayCable(const swrModel_Node *node, int *pilot, int *index, rdMatrix44 *cable,
+                             rdMatrix44 *cockpit, rdMatrix44 *engine) {
     const auto it = display_cable_by_node.find(node);
     if (node == nullptr || it == display_cable_by_node.end() || it->second.pilot < 0)
         return false;
     const auto get = (NodeGetTransform_t) swrModel_NodeGetTransform_ADDR;
     *pilot = it->second.pilot;
     *index = it->second.index;
-    get(const_cast<swrModel_Node*>(node), cable);
-    get(const_cast<swrModel_Node*>(it->second.cockpit), cockpit);
-    get(const_cast<swrModel_Node*>(it->second.engine), engine);
+    get(const_cast<swrModel_Node *>(node), cable);
+    get(const_cast<swrModel_Node *>(it->second.cockpit), cockpit);
+    get(const_cast<swrModel_Node *>(it->second.engine), engine);
     return true;
 }
 
@@ -824,17 +852,15 @@ void swrRace_ClearCableBends() {
     display_cable_by_node.clear();
 }
 
-void swrRace_DropCableBendsFrom(const char* begin) {
+void swrRace_DropCableBendsFrom(const char *begin) {
     pod_wreck_clear();// its nodes may be in the memory going away
-    std::erase_if(cable_bend_by_node, [&](const auto& elem) {
-        return (const char*) elem.first >= begin;
-    });
-    std::erase_if(cable_owner_by_node, [&](const auto& elem) {
-        return (const char*) elem.first >= begin;
-    });
-    std::erase_if(display_cable_by_node, [&](const auto& elem) {
-        return (const char*) elem.first >= begin || (const char*) elem.second.cockpit >= begin ||
-               (const char*) elem.second.engine >= begin;
+    std::erase_if(cable_bend_by_node,
+                  [&](const auto &elem) { return (const char *) elem.first >= begin; });
+    std::erase_if(cable_owner_by_node,
+                  [&](const auto &elem) { return (const char *) elem.first >= begin; });
+    std::erase_if(display_cable_by_node, [&](const auto &elem) {
+        return (const char *) elem.first >= begin || (const char *) elem.second.cockpit >= begin ||
+               (const char *) elem.second.engine >= begin;
     });
 }
 
@@ -854,14 +880,15 @@ static bool track_has_record_slot(int trackIndex) {
 // it never calls swrObjHang_SetMenuState for it -- then replicate just the pilot-unlock bookkeeping
 // that suppressed branch would have done, so beating a track's favorite pilot still unlocks its pod.
 // Everything else (standings, truguts, track unlock, name entry) runs unchanged in the original.
-void __cdecl swrRace_ResultsMenu_delta(swrObjHang* hang) {
+void __cdecl swrRace_ResultsMenu_delta(swrObjHang *hang) {
     swrControl_NormalizeResultsAdvance();
     const bool skip = cutscene_skip_effective(imgui_state.skip_results);
     if (skip)
         swrRace_resultsStateFlags |= swrRace_RESULTSFLAG_PILOT_UNLOCK_SHOWN;
     if (!track_has_record_slot(hang->track_index))
         swrRace_resultsStateFlags |= swrRace_RESULTSFLAG_NAME_ENTRY_P1 |
-            swrRace_RESULTSFLAG_NAME_ENTRY_P2 | swrRace_RESULTSFLAG_RECORDS_COMMITTED;
+                                     swrRace_RESULTSFLAG_NAME_ENTRY_P2 |
+                                     swrRace_RESULTSFLAG_RECORDS_COMMITTED;
     hook_call_original(swrRace_ResultsMenu, hang);
 
     // Circuit Winner Scene (state 16) clean-skip. Advancing from the tournament results with a top-3
@@ -900,7 +927,7 @@ void swrRace_CopyProfileFromSave_delta(int workingSlot, int savedSlot) {
     hook_call_original(swrRace_CopyProfileFromSave, workingSlot, savedSlot);
     if (workingSlot != 0)
         return;
-    const swrSaveProfile& profile = swrRace_aProfiles[0];
+    const swrSaveProfile &profile = swrRace_aProfiles[0];
     const uint8_t progress[4] = {profile.tracksUnlocked[0], profile.tracksUnlocked[1],
                                  profile.tracksUnlocked[2], profile.circuitsCompleted};
     for (int i = 0; i < 4; i++) {

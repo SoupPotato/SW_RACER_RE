@@ -13,7 +13,7 @@
 
 // Load a 16-bit PCM WAV (mono or stereo, any rate) by path RELATIVE TO THE GAME EXE's folder,
 // e.g. "data\\wavs\\22K\\sfx_pod_maw_slow_loop.wav". Cached; returns a sound id, or -1.
-int custom_sound_load(const char* rel_path);
+int custom_sound_load(const char *rel_path);
 
 // Assert voice `key` this tick: play sound `sound` looping at gain 0..1, rate (1 = original
 // pitch), pan -1..+1. The key identifies the voice across ticks (e.g. pod pointer + layer).
@@ -26,4 +26,4 @@ void custom_engine_sound_set(float gain, float rate, float pan);
 bool custom_engine_sound_available();
 
 // Last load/open problem, for the settings panel ("" if none).
-const char* custom_engine_sound_status();
+const char *custom_engine_sound_status();

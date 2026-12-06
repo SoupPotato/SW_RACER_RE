@@ -5,7 +5,7 @@
 #include "hook_helper.h"
 #include "config.h"
 #include "custom_engine_sound.h"
-#include "shadows.h"// camera_get
+#include "shadows.h"              // camera_get
 #include "game_deltas/pod_wreck.h"// pod_wreck_side_gone
 
 #include <imgui.h>
@@ -17,14 +17,14 @@
 #include <cstring>
 
 extern "C" {
-#include <swr.h>          // playASoundImpl_ADDR
-#include <Swr/swrObj.h>   // swrObjJdge_UpdateCountdownLights_ADDR, GetLocalPlayerNumberFromScore
-#include <Swr/swrRace.h>  // swrRace_InRaceEngineUI_ADDR, swrRace_UpdateEngineSound_ADDR, ...
-#include <Swr/swrSound.h> // swrSound_GetEntry, swrSound_IsLoopingSfxId_Maybe
-#include <Swr/swrUI.h>    // playUISound_ADDR
+#include <swr.h>         // playASoundImpl_ADDR
+#include <Swr/swrObj.h>  // swrObjJdge_UpdateCountdownLights_ADDR, GetLocalPlayerNumberFromScore
+#include <Swr/swrRace.h> // swrRace_InRaceEngineUI_ADDR, swrRace_UpdateEngineSound_ADDR, ...
+#include <Swr/swrSound.h>// swrSound_GetEntry, swrSound_IsLoopingSfxId_Maybe
+#include <Swr/swrUI.h>   // playUISound_ADDR
 #include <Swr/swrViewport.h>
-#include <globals.h>       // swrRace_voices_enabled, firstLocalPlayer
-#include <types_enums.h>   // swrObjTest_FLAG*
+#include <globals.h>    // swrRace_voices_enabled, firstLocalPlayer
+#include <types_enums.h>// swrObjTest_FLAG*
 }
 
 // Defined in hook_helper.cpp (registers a raw game-address detour); not prototyped there.
@@ -32,7 +32,7 @@ extern "C" void hook_function(const char *function_name, uint32_t original_addre
                               uint8_t *hook_address);
 
 struct CategoryInfo {
-    const char *key;  // SW_RACER_RE.ini [audio_mix] key
+    const char *key;// SW_RACER_RE.ini [audio_mix] key
     const char *label;
     const char *tip;
 };
@@ -69,9 +69,9 @@ static float g_film_ai_doppler = 1.0f;
 struct AiEngineSettings {
     bool on = true;
     float volume = 0.6f;
-    float range = 900.0f; // distance from the camera at which an AI engine fades out
-    float doppler = 1.0f; // 0 = off
-    int max_voices = 6;   // loudest N AI engines get voices
+    float range = 900.0f;// distance from the camera at which an AI engine fades out
+    float doppler = 1.0f;// 0 = off
+    int max_voices = 6;  // loudest N AI engines get voices
 };
 static AiEngineSettings g_ai_engine;
 static std::chrono::steady_clock::time_point g_film_ai_time{};
@@ -195,7 +195,8 @@ static AudioMixCategory engine_category(const swrRace *player) {
 // ---- shared helpers for positional pod engine sounds ----------------------------------------
 
 // Per-pod smoothed velocity, updated once per pod per tick (from swrRace_UpdateEngineSound_delta).
-static std::unordered_map<const swrRace *, std::pair<rdVector3, rdVector3>> g_pod_track;// last pos, vel
+static std::unordered_map<const swrRace *, std::pair<rdVector3, rdVector3>>
+    g_pod_track;                            // last pos, vel
 static const swrRace *g_local_pod = nullptr;// local player's pod (listener velocity for Doppler)
 static void track_pod_velocity(const swrRace *player) {
     if (engine_category(player) == AUDIO_MIX_PLAYER_ENGINE)
@@ -204,7 +205,8 @@ static void track_pod_velocity(const swrRace *player) {
     auto &tr = g_pod_track[player];
     const float dt = (float) swrRace_deltaTimeSecs;
     if (dt > 1e-5f) {
-        rdVector3 v = {(pos.x - tr.first.x) / dt, (pos.y - tr.first.y) / dt, (pos.z - tr.first.z) / dt};
+        rdVector3 v = {(pos.x - tr.first.x) / dt, (pos.y - tr.first.y) / dt,
+                       (pos.z - tr.first.z) / dt};
         if (v.x * v.x + v.y * v.y + v.z * v.z > 3000.0f * 3000.0f)
             v = {0, 0, 0};// respawn / first tick
         const float k = 1.0f - std::exp(-dt / 0.1f);
@@ -240,7 +242,8 @@ static float doppler_shift(const swrRace *player, const rdVector3 &cam, float st
                 cam_vel = it->second.second;
         }
     }
-    const float v_rel = ((vel.x - cam_vel.x) * dx + (vel.y - cam_vel.y) * dy + (vel.z - cam_vel.z) * dz) / d;
+    const float v_rel =
+        ((vel.x - cam_vel.x) * dx + (vel.y - cam_vel.y) * dy + (vel.z - cam_vel.z) * dz) / d;
     const float c = 2200.0f / strength;
     const float shift = c / std::max(c - v_rel, c * 0.3f);
     return shift < 0.7f ? 0.7f : (shift > 1.45f ? 1.45f : shift);
@@ -276,7 +279,8 @@ static void update_film_engine(const swrRace *player) {
         const float near_ = 1.0f - d / range;
         gain = near_ > 0.0f ? (local ? near_ * near_ : std::pow(near_, 1.3f)) : 0.0f;
         // Pan from which side of the camera the pod is on.
-        const float rl = std::sqrt(cam_right.x * cam_right.x + cam_right.y * cam_right.y + cam_right.z * cam_right.z);
+        const float rl = std::sqrt(cam_right.x * cam_right.x + cam_right.y * cam_right.y +
+                                   cam_right.z * cam_right.z);
         if (d > 1e-3f && rl > 1e-6f)
             pan = 0.7f * (dx * cam_right.x + dy * cam_right.y + dz * cam_right.z) / (d * rl);
     } else {
@@ -294,7 +298,8 @@ static void update_film_engine(const swrRace *player) {
         gain = 0.0f;
     // Throttle: full roar under power, quieter off it. Speed raises the pitch (boost a touch more).
     const bool boosting = (player->flags0 & swrObjTest_FLAG0_BOOSTING) != 0;
-    const bool powered = boosting || ((player->flags1 & swrObjTest_FLAG1_NOT_ACCEL) == 0 && player->throttle > 0.3f);
+    const bool powered =
+        boosting || ((player->flags1 & swrObjTest_FLAG1_NOT_ACCEL) == 0 && player->throttle > 0.3f);
     gain *= powered ? 1.0f : 0.55f;
     gain *= g_film.volume * g_volume[local ? AUDIO_MIX_PLAYER_ENGINE : AUDIO_MIX_OPPONENT_ENGINES];
     const float f = player->speedValue / 600.0f;
@@ -397,7 +402,8 @@ static bool update_ai_engine(const swrRace *player) {
         return true;
 
     float pan = 0.0f;
-    const float rl = std::sqrt(cam_right.x * cam_right.x + cam_right.y * cam_right.y + cam_right.z * cam_right.z);
+    const float rl = std::sqrt(cam_right.x * cam_right.x + cam_right.y * cam_right.y +
+                               cam_right.z * cam_right.z);
     if (d > 1e-3f && rl > 1e-6f)
         pan = 0.7f * (dx * cam_right.x + dy * cam_right.y + dz * cam_right.z) / (d * rl);
     const float doppler = doppler_shift(player, cam, g_ai_engine.doppler);
@@ -405,18 +411,21 @@ static bool update_ai_engine(const swrRace *player) {
     // "Gears": 4 bands of speed, each played by its loop, pitch rising across the band; the top
     // of a band crossfades into the next loop. Off the throttle a bit quieter and lower.
     const bool boosting = (player->flags0 & swrObjTest_FLAG0_BOOSTING) != 0;
-    const bool powered = boosting || ((player->flags1 & swrObjTest_FLAG1_NOT_ACCEL) == 0 && player->throttle > 0.3f);
+    const bool powered =
+        boosting || ((player->flags1 & swrObjTest_FLAG1_NOT_ACCEL) == 0 && player->throttle > 0.3f);
     const float f = player->speedValue / 600.0f;
     const float sf = f < 0.0f ? 0.0f : (f > 0.999f ? 0.999f : f);
     const int gear = (int) (sf * 4.0f);
     const float u = sf * 4.0f - (float) gear;// position within the gear
-    const float xf = gear < 3 ? std::max(0.0f, (u - 0.8f) / 0.2f) : 0.0f;// crossfade to the next gear
+    const float xf =
+        gear < 3 ? std::max(0.0f, (u - 0.8f) / 0.2f) : 0.0f;// crossfade to the next gear
     gain *= powered ? 1.0f : 0.7f;
     const float pitch = (0.78f + 0.5f * u) * (powered ? 1.0f : 0.92f) * doppler;
     const uint64_t base = ((uint64_t) (uintptr_t) player) << 4;
     custom_sound_voice(base | (uint64_t) gear, loops[gear], gain * (1.0f - xf), pitch, pan);
     if (xf > 0.0f)
-        custom_sound_voice(base | (uint64_t) (gear + 1), loops[gear + 1], gain * xf, 0.78f * doppler, pan);
+        custom_sound_voice(base | (uint64_t) (gear + 1), loops[gear + 1], gain * xf,
+                           0.78f * doppler, pan);
     if (boosting && loops[4] >= 0)
         custom_sound_voice(base | 8u, loops[4], gain * 0.7f, (0.9f + 0.2f * sf) * doppler, pan);
     return true;
@@ -455,7 +464,8 @@ static void update_binder_hum(const swrRace *player) {
     was_pre_race = pre_race;
     if (pre_race) {
         const auto wait = std::chrono::duration<float>(kBinderStartLen - kBinderHumLead);
-        if (!g_binder_start_seen || std::chrono::steady_clock::now() - g_binder_start_heard < wait) {
+        if (!g_binder_start_seen ||
+            std::chrono::steady_clock::now() - g_binder_start_heard < wait) {
             g_binder_debug_gain = 0.0f;
             return;
         }
@@ -469,7 +479,8 @@ static void update_binder_hum(const swrRace *player) {
     const float top = player->podStats.maxSpeed > 1.0f ? player->podStats.maxSpeed : 600.0f;
     const float sf = player->speedValue / top;
     const float span = g_binder.fade_end - g_binder.fade_start;
-    float k = span > 1e-3f ? (g_binder.fade_end - sf) / span : (sf < g_binder.fade_end ? 1.0f : 0.0f);
+    float k =
+        span > 1e-3f ? (g_binder.fade_end - sf) / span : (sf < g_binder.fade_end ? 1.0f : 0.0f);
     k = k < 0.0f ? 0.0f : (k > 1.0f ? 1.0f : k);
     if (k <= 0.0f) {
         g_binder_debug_gain = 0.0f;
@@ -484,13 +495,15 @@ static void update_binder_hum(const swrRace *player) {
         const float d = std::sqrt(dx * dx + dy * dy + dz * dz);
         const float near_ = 1.0f - d / g_film.range;
         gain = near_ > 0.0f ? near_ * near_ : 0.0f;
-        const float rl = std::sqrt(cam_right.x * cam_right.x + cam_right.y * cam_right.y + cam_right.z * cam_right.z);
+        const float rl = std::sqrt(cam_right.x * cam_right.x + cam_right.y * cam_right.y +
+                                   cam_right.z * cam_right.z);
         if (d > 1e-3f && rl > 1e-6f)
             pan = 0.5f * (dx * cam_right.x + dy * cam_right.y + dz * cam_right.z) / (d * rl);
     }
     gain *= k * k * (3.0f - 2.0f * k) * g_binder.volume * g_volume[AUDIO_MIX_PLAYER_ENGINE];
     g_binder_debug_gain = gain;
-    custom_sound_voice((((uint64_t) (uintptr_t) player) << 4) | 9u, loop, gain, 1.0f, pan);// rate 1: unpitched
+    custom_sound_voice((((uint64_t) (uintptr_t) player) << 4) | 9u, loop, gain, 1.0f,
+                       pan);// rate 1: unpitched
 }
 
 // Plays the distant-pod hum directly, or hands the pod on to swrRace_PlayEngineSounds.
@@ -552,22 +565,32 @@ void audio_mix_LoadSettings() {
     }
     auto clampf = [](float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); };
     g_film.on = config::get_int("audio_mix", "sebulba_film_engine", g_film.on) != 0;
-    g_film.volume = clampf(config::get_float("audio_mix", "sebulba_film_volume", g_film.volume), 0.0f, 1.5f);
-    g_film.range = clampf(config::get_float("audio_mix", "sebulba_film_range", g_film.range), 50.0f, 3000.0f);
-    g_film.ai_range = clampf(config::get_float("audio_mix", "sebulba_film_ai_range", g_film.ai_range), 100.0f, 5000.0f);
-    g_film.doppler = clampf(config::get_float("audio_mix", "sebulba_film_doppler", g_film.doppler), 0.0f, 3.0f);
+    g_film.volume =
+        clampf(config::get_float("audio_mix", "sebulba_film_volume", g_film.volume), 0.0f, 1.5f);
+    g_film.range =
+        clampf(config::get_float("audio_mix", "sebulba_film_range", g_film.range), 50.0f, 3000.0f);
+    g_film.ai_range = clampf(
+        config::get_float("audio_mix", "sebulba_film_ai_range", g_film.ai_range), 100.0f, 5000.0f);
+    g_film.doppler =
+        clampf(config::get_float("audio_mix", "sebulba_film_doppler", g_film.doppler), 0.0f, 3.0f);
     g_ai_engine.on = config::get_int("audio_mix", "ai_player_engine", g_ai_engine.on) != 0;
-    g_ai_engine.volume = clampf(config::get_float("audio_mix", "ai_engine_volume", g_ai_engine.volume), 0.0f, 1.5f);
-    g_ai_engine.range = clampf(config::get_float("audio_mix", "ai_engine_range", g_ai_engine.range), 100.0f, 4000.0f);
-    g_ai_engine.doppler = clampf(config::get_float("audio_mix", "ai_engine_doppler", g_ai_engine.doppler), 0.0f, 3.0f);
+    g_ai_engine.volume =
+        clampf(config::get_float("audio_mix", "ai_engine_volume", g_ai_engine.volume), 0.0f, 1.5f);
+    g_ai_engine.range = clampf(config::get_float("audio_mix", "ai_engine_range", g_ai_engine.range),
+                               100.0f, 4000.0f);
+    g_ai_engine.doppler = clampf(
+        config::get_float("audio_mix", "ai_engine_doppler", g_ai_engine.doppler), 0.0f, 3.0f);
     {
         const int v = config::get_int("audio_mix", "ai_engine_voices", g_ai_engine.max_voices);
         g_ai_engine.max_voices = v < 1 ? 1 : (v > 12 ? 12 : v);
     }
     g_binder.on = config::get_int("audio_mix", "binder_hum", g_binder.on) != 0;
-    g_binder.volume = clampf(config::get_float("audio_mix", "binder_hum_volume", g_binder.volume), 0.0f, 1.5f);
-    g_binder.fade_start = clampf(config::get_float("audio_mix", "binder_hum_fade_start", g_binder.fade_start), 0.0f, 1.0f);
-    g_binder.fade_end = clampf(config::get_float("audio_mix", "binder_hum_fade_end", g_binder.fade_end), 0.0f, 1.0f);
+    g_binder.volume =
+        clampf(config::get_float("audio_mix", "binder_hum_volume", g_binder.volume), 0.0f, 1.5f);
+    g_binder.fade_start = clampf(
+        config::get_float("audio_mix", "binder_hum_fade_start", g_binder.fade_start), 0.0f, 1.0f);
+    g_binder.fade_end = clampf(
+        config::get_float("audio_mix", "binder_hum_fade_end", g_binder.fade_end), 0.0f, 1.0f);
 }
 
 void audio_mix_SaveSettings() {
@@ -610,9 +633,10 @@ bool audio_mix_DrawSliders() {
     ImGui::SeparatorText("AI engines");
     changed |= ImGui::Checkbox("AI pods use the player engine sound", &g_ai_engine.on);
     if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Replaces the AI's flat stock hum with the geared engine loops your own pod\n"
-                          "uses (revving through the gears with speed), heard from where each AI pod\n"
-                          "is, with Doppler as they pass.");
+        ImGui::SetTooltip(
+            "Replaces the AI's flat stock hum with the geared engine loops your own pod\n"
+            "uses (revving through the gears with speed), heard from where each AI pod\n"
+            "is, with Doppler as they pass.");
     ImGui::BeginDisabled(!g_ai_engine.on);
     changed |= ImGui::SliderFloat("AI engine volume", &g_ai_engine.volume, 0.0f, 1.5f, "%.2f");
     changed |= ImGui::SliderFloat("AI engine range", &g_ai_engine.range, 100.0f, 4000.0f, "%.0f");
@@ -621,7 +645,8 @@ bool audio_mix_DrawSliders() {
     changed |= ImGui::SliderFloat("AI engine Doppler", &g_ai_engine.doppler, 0.0f, 3.0f, "%.2fx");
     changed |= ImGui::SliderInt("Max AI engines heard", &g_ai_engine.max_voices, 1, 12);
     if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Only the loudest (nearest) AI engines play, so a full grid stays clear.");
+        ImGui::SetTooltip(
+            "Only the loudest (nearest) AI engines play, so a full grid stays clear.");
     ImGui::EndDisabled();
     if (ImGui::Button("Reset AI engine sound to defaults")) {
         g_ai_engine = AiEngineSettings{};
@@ -631,12 +656,14 @@ bool audio_mix_DrawSliders() {
     ImGui::SeparatorText("Binder hum");
     changed |= ImGui::Checkbox("Binder hum at idle", &g_binder.on);
     if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Your pod's energy binder humming at its recorded pitch while you idle and in the\n"
-                          "lowest gear, fading out as you speed up -- as in the film. Every racer but\n"
-                          "Sebulba (his low engine loop already carries it).");
+        ImGui::SetTooltip(
+            "Your pod's energy binder humming at its recorded pitch while you idle and in the\n"
+            "lowest gear, fading out as you speed up -- as in the film. Every racer but\n"
+            "Sebulba (his low engine loop already carries it).");
     ImGui::BeginDisabled(!g_binder.on);
     changed |= ImGui::SliderFloat("Binder hum volume", &g_binder.volume, 0.0f, 1.5f, "%.2f");
-    changed |= ImGui::SliderFloat("Fade from", &g_binder.fade_start, 0.0f, 1.0f, "%.2f x top speed");
+    changed |=
+        ImGui::SliderFloat("Fade from", &g_binder.fade_start, 0.0f, 1.0f, "%.2f x top speed");
     changed |= ImGui::SliderFloat("Gone at", &g_binder.fade_end, 0.0f, 1.0f, "%.2f x top speed");
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("The game's lowest engine gear ends at 0.25 x top speed.");
@@ -651,13 +678,15 @@ bool audio_mix_DrawSliders() {
     ImGui::SeparatorText("Sebulba's pod");
     changed |= ImGui::Checkbox("Film engine sound", &g_film.on);
     if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Plays the film's Sebulba engine loop (sounds\\sebulba_engine_loop.wav) on his pod,\n"
-                          "following its speed, throttle and distance from you.");
+        ImGui::SetTooltip(
+            "Plays the film's Sebulba engine loop (sounds\\sebulba_engine_loop.wav) on his pod,\n"
+            "following its speed, throttle and distance from you.");
     ImGui::BeginDisabled(!g_film.on);
     changed |= ImGui::SliderFloat("Film engine volume", &g_film.volume, 0.0f, 1.5f, "%.2f");
     changed |= ImGui::SliderFloat("Film engine range", &g_film.range, 50.0f, 3000.0f, "%.0f");
     if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("When you fly Sebulba: distance from the camera at which the sound fades out.");
+        ImGui::SetTooltip(
+            "When you fly Sebulba: distance from the camera at which the sound fades out.");
     changed |= ImGui::SliderFloat("AI Sebulba range", &g_film.ai_range, 100.0f, 5000.0f, "%.0f");
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("When an AI flies Sebulba: how far away you can still hear him.");
@@ -665,11 +694,13 @@ bool audio_mix_DrawSliders() {
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Pitch rise as he approaches and drop as he passes. 0 = off.");
     if (g_film_debug_dist >= 0.0f)
-        ImGui::TextDisabled("Your Sebulba: %.0f from camera, volume %.0f%%", g_film_debug_dist, g_film_debug_gain * 100.0f);
-    const bool ai_recent = std::chrono::steady_clock::now() - g_film_ai_time < std::chrono::seconds(1);
+        ImGui::TextDisabled("Your Sebulba: %.0f from camera, volume %.0f%%", g_film_debug_dist,
+                            g_film_debug_gain * 100.0f);
+    const bool ai_recent =
+        std::chrono::steady_clock::now() - g_film_ai_time < std::chrono::seconds(1);
     if (ai_recent && g_film_ai_dist >= 0.0f)
-        ImGui::TextDisabled("AI Sebulba: %.0f from camera, volume %.0f%%, Doppler x%.2f", g_film_ai_dist,
-                            g_film_ai_gain * 100.0f, g_film_ai_doppler);
+        ImGui::TextDisabled("AI Sebulba: %.0f from camera, volume %.0f%%, Doppler x%.2f",
+                            g_film_ai_dist, g_film_ai_gain * 100.0f, g_film_ai_doppler);
     else if (g_film_debug_dist < 0.0f)
         ImGui::TextDisabled("No Sebulba in this race yet.");
     ImGui::EndDisabled();

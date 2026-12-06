@@ -13,7 +13,7 @@
 
 extern "C" {
 #include <Primitives/rdMatrix.h>
-#include <globals.h> // swrWeather_enabled (translucent-terrain depth-write while weather is on)
+#include <globals.h>// swrWeather_enabled (translucent-terrain depth-write while weather is on)
 #include "./game_deltas/std3D_delta.h"
 }
 
@@ -328,7 +328,6 @@ get_or_compile_color_combine_shader(ImGuiState &state,
         }
     }
 
-    return shader_map
-        .insert_or_assign(combiners, make_color_combine_shader(program_opt.value()))
+    return shader_map.insert_or_assign(combiners, make_color_combine_shader(program_opt.value()))
         .first->second;
 }

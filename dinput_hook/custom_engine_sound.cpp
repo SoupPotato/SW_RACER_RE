@@ -42,11 +42,12 @@ namespace {
     std::unordered_map<uint64_t, Voice> g_voices;
     std::atomic<bool> g_started{false};
     std::atomic<bool> g_available{false};
-    std::atomic<const char*> g_status{""};
+    std::atomic<const char *> g_status{""};
     int g_film_sound = -2;// -2 = not tried yet
 
     int64_t now_ms() {
-        return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+        return std::chrono::duration_cast<std::chrono::milliseconds>(
+                   std::chrono::steady_clock::now().time_since_epoch())
             .count();
     }
 
@@ -61,8 +62,8 @@ namespace {
     }
 
     // Minimal RIFF/WAVE reader: 16-bit PCM, mono or stereo.
-    std::unique_ptr<Sound> read_wav(const std::wstring& path) {
-        FILE* f = _wfopen(path.c_str(), L"rb");
+    std::unique_ptr<Sound> read_wav(const std::wstring &path) {
+        FILE *f = _wfopen(path.c_str(), L"rb");
         if (!f)
             return nullptr;
         std::vector<uint8_t> data;
@@ -72,25 +73,27 @@ namespace {
         data.resize(size > 0 ? (size_t) size : 0);
         const size_t got = fread(data.data(), 1, data.size(), f);
         fclose(f);
-        if (got < 44 || memcmp(data.data(), "RIFF", 4) != 0 || memcmp(data.data() + 8, "WAVE", 4) != 0)
+        if (got < 44 || memcmp(data.data(), "RIFF", 4) != 0 ||
+            memcmp(data.data() + 8, "WAVE", 4) != 0)
             return nullptr;
         int channels = 0, bits = 0, file_rate = 0;
         size_t pos = 12;
         while (pos + 8 <= got) {
-            const uint32_t len = *(const uint32_t*) (data.data() + pos + 4);
-            const uint8_t* body = data.data() + pos + 8;
+            const uint32_t len = *(const uint32_t *) (data.data() + pos + 4);
+            const uint8_t *body = data.data() + pos + 8;
             if (memcmp(data.data() + pos, "fmt ", 4) == 0 && len >= 16) {
-                channels = *(const uint16_t*) (body + 2);
-                file_rate = (int) *(const uint32_t*) (body + 4);
-                bits = *(const uint16_t*) (body + 14);
+                channels = *(const uint16_t *) (body + 2);
+                file_rate = (int) *(const uint32_t *) (body + 4);
+                bits = *(const uint16_t *) (body + 14);
             } else if (memcmp(data.data() + pos, "data", 4) == 0) {
                 if (bits != 16 || (channels != 1 && channels != 2) || file_rate <= 0)
                     return nullptr;
-                const size_t frames = std::min<size_t>(len, got - (pos + 8)) / (size_t) (2 * channels);
+                const size_t frames =
+                    std::min<size_t>(len, got - (pos + 8)) / (size_t) (2 * channels);
                 if (frames < 64)
                     return nullptr;
                 auto s = std::make_unique<Sound>();
-                const int16_t* p = (const int16_t*) body;
+                const int16_t *p = (const int16_t *) body;
                 s->l.resize(frames);
                 s->r.resize(frames);
                 for (size_t i = 0; i < frames; i++) {
@@ -115,7 +118,8 @@ namespace {
         fmt.nBlockAlign = 4;
         fmt.nAvgBytesPerSec = kRate * 4;
         HWAVEOUT out = nullptr;
-        if (waveOutOpen(&out, WAVE_MAPPER, &fmt, (DWORD_PTR) ev, 0, CALLBACK_EVENT) != MMSYSERR_NOERROR) {
+        if (waveOutOpen(&out, WAVE_MAPPER, &fmt, (DWORD_PTR) ev, 0, CALLBACK_EVENT) !=
+            MMSYSERR_NOERROR) {
             g_status = "could not open the audio output";
             return;
         }
@@ -140,7 +144,7 @@ namespace {
                     std::lock_guard<std::mutex> lock(g_mutex);
                     const int64_t now = now_ms();
                     for (auto it = g_voices.begin(); it != g_voices.end();) {
-                        Voice& v = it->second;
+                        Voice &v = it->second;
                         // Not asserted for a moment (paused / menus / pod gone): fade to silence.
                         const bool stale = now - v.last_ms > 150;
                         const float tg = stale ? 0.0f : v.tgain;
@@ -152,7 +156,7 @@ namespace {
                             ++it;
                             continue;
                         }
-                        const Sound& s = *g_sounds[v.sound];
+                        const Sound &s = *g_sounds[v.sound];
                         const size_t n = s.l.size();
                         if (v.fresh) {// start a new voice at a random point so stacked loops don't phase
                             v.pos = (double) (((uint64_t) it->first * 2654435761u) % n);
@@ -180,7 +184,7 @@ namespace {
                         ++it;
                     }
                 }
-                int16_t* o = pcm[b];
+                int16_t *o = pcm[b];
                 for (int i = 0; i < kFramesPerBuffer * 2; i++) {
                     // Gentle soft clip so several engines summed never hard-clip.
                     const float x = mix[i];
@@ -202,10 +206,12 @@ namespace {
             std::thread(mixer_thread).detach();
     }
 
-    float clampf(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
+    float clampf(float v, float lo, float hi) {
+        return v < lo ? lo : (v > hi ? hi : v);
+    }
 }// namespace
 
-int custom_sound_load(const char* rel_path) {
+int custom_sound_load(const char *rel_path) {
     const std::string key(rel_path);
     {
         std::lock_guard<std::mutex> lock(g_mutex);
@@ -214,7 +220,7 @@ int custom_sound_load(const char* rel_path) {
             return it->second;
     }
     std::wstring w;
-    for (const char* c = rel_path; *c; c++)
+    for (const char *c = rel_path; *c; c++)
         w.push_back((wchar_t) (unsigned char) *c);
     auto s = read_wav(exe_dir() + w);// file read outside the lock
     std::lock_guard<std::mutex> lock(g_mutex);
@@ -232,7 +238,7 @@ void custom_sound_voice(uint64_t key, int sound, float gain, float rate, float p
         return;
     ensure_started();
     std::lock_guard<std::mutex> lock(g_mutex);
-    Voice& v = g_voices[key];
+    Voice &v = g_voices[key];
     if (v.sound != sound) {// new voice, or this key switched sound: restart it
         const bool was_new = v.sound < 0;
         v.sound = sound;
@@ -259,6 +265,6 @@ bool custom_engine_sound_available() {
     return g_available;
 }
 
-const char* custom_engine_sound_status() {
+const char *custom_engine_sound_status() {
     return g_status.load();
 }

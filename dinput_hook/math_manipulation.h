@@ -8,7 +8,7 @@
 
 namespace math_manipulation {
 
-    rdVector3 v3(const rdVector4& v);// the first three components
+    rdVector3 v3(const rdVector4 &v);// the first three components
     rdVector3 add(rdVector3 a, rdVector3 b);
     rdVector3 sub(rdVector3 a, rdVector3 b);
     rdVector3 mul(rdVector3 a, float k);
@@ -21,12 +21,12 @@ namespace math_manipulation {
     rdVector3 rotate(rdVector3 v, rdVector3 a, float angle);
 
     // a then b: the matrix that places a point by a, then by b (row vectors: a * b).
-    rdMatrix44 mat_then(const rdMatrix44& a, const rdMatrix44& b);
+    rdMatrix44 mat_then(const rdMatrix44 &a, const rdMatrix44 &b);
     // Inverse of an affine matrix (rotation / scale / shear + translation); false if singular.
-    bool invert_affine(const rdMatrix44& m, rdMatrix44& out);
+    bool invert_affine(const rdMatrix44 &m, rdMatrix44 &out);
     // A point placed by m.
-    rdVector3 xf_point(const rdMatrix44& m, rdVector3 p);
+    rdVector3 xf_point(const rdMatrix44 &m, rdVector3 p);
     // A world point in m's own frame, for m with orthogonal (possibly scaled) axes.
-    rdVector3 to_local(const rdMatrix44& m, rdVector3 w);
+    rdVector3 to_local(const rdMatrix44 &m, rdVector3 w);
 
 }// namespace math_manipulation
