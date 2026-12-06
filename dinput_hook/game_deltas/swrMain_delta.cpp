@@ -367,8 +367,10 @@ void runWorldSimTick(bool firstTick) {
         btn[i] = firstTick ? s_btnLatch[i] : s_btnTrue[i];
     swrModel_Animation *hidden[512];
     const int numHidden = swr_fixedTimestepRenderTextureAnims ? hideTextureAnims(hidden, 512) : 0;
+    smoothing_anims_before_tick();
     ((void_fn_t) swrModel_UpdateAnimations_ADDR)();
     wrapLoopsLandingOnEnd();
+    smoothing_anims_after_tick();
     for (int i = 0; i < numHidden; i++)
         hidden[i]->flags = (swrModel_AnimationFlags) (hidden[i]->flags & ~ANIMATION_DISABLED);
     s_inSimTick = true;

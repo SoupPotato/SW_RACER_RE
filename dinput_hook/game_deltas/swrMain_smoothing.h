@@ -35,6 +35,12 @@ void smoothing_render_root(swrModel_Node *root);
 void smoothing_tick_begin();
 void smoothing_note_time_entry(int index, float seconds, int fracScale, int fracDigits,
                                const char *screenText);
+// Around a tick's swrModel_UpdateAnimations: notes which transform animations moved by their normal
+// step (time += speed * dt, or that across a loop wrap). Only those are re-evaluated at the display
+// time; one that is stopped at its end (a fallen pillar, a door between spins), reset or jumped by
+// game code would otherwise be shown up to a tick behind a pose it never leaves, and shake.
+void smoothing_anims_before_tick();
+void smoothing_anims_after_tick();
 // Put the true tick values back. Call after phase 2.
 void smoothing_restore();
 // Drop all history (disengage, pause): the next tick starts fresh with no prev.

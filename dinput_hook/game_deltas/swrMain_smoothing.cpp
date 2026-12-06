@@ -328,6 +328,17 @@ namespace {
     std::vector<AnimNodeSave> s_animNodeSaves;
     std::unordered_set<swrModel_Node *> s_animNodes;// excluded from node blending this frame
 
+    // Per transform animation: its time before the current tick's update, and whether the last tick
+    // moved it by its normal step (see smoothing_anims_after_tick).
+    struct AnimTrack {
+        float timeBefore;
+        uint32_t flagsBefore;
+        unsigned int seenTick;
+        bool advancing;
+    };
+    unsigned int s_animTick = 0;
+    std::unordered_map<swrModel_Animation *, AnimTrack> s_animTracks;
+
     // Race-time text entries noted during the tick (swrText_CreateTimeEntry's delta).
     struct TimeEntry {
         int index;// into swrTextEntries1Text
@@ -663,6 +674,9 @@ namespace {
             swrModel_Animation *anim = swrScene_animations[i];
             if ((uintptr_t) anim < kMinValidAddress || !is_transform_anim(anim))
                 continue;
+            const auto track = s_animTracks.find(anim);
+            if (track == s_animTracks.end() || !track->second.advancing)
+                continue;// stopped / reset / jumped: its tick pose is the right one
             s_animSaves.push_back({anim, *anim});
             ((anim_fn_t) swrModel_AnimationUpdateTime_ADDR)(anim);
             switch (anim->flags & kAnimTypeMask) {
@@ -818,6 +832,49 @@ void smoothing_tick_begin() {
     s_inTick = true;
 }
 
+void smoothing_anims_before_tick() {
+    s_animTick++;
+    for (int i = 0; i < swrScene_animations_count; i++) {
+        swrModel_Animation *anim = swrScene_animations[i];
+        if ((uintptr_t) anim < kMinValidAddress || !is_transform_anim(anim))
+            continue;
+        AnimTrack &t = s_animTracks[anim];
+        t.timeBefore = anim->animation_time;
+        t.flagsBefore = anim->flags;
+        t.seenTick = s_animTick;
+    }
+}
+
+void smoothing_anims_after_tick() {
+    constexpr uint32_t kJumpFlags = ANIMATION_RESET | ANIMATION_TRANSITION;
+    const double dt = swrRace_deltaTimeSecs;
+    for (int i = 0; i < swrScene_animations_count; i++) {
+        swrModel_Animation *anim = swrScene_animations[i];
+        if ((uintptr_t) anim < kMinValidAddress)
+            continue;
+        const auto it = s_animTracks.find(anim);
+        if (it == s_animTracks.end() || it->second.seenTick != s_animTick)
+            continue;
+        AnimTrack &t = it->second;
+        t.advancing = false;
+        if ((t.flagsBefore & kJumpFlags) != 0 || (anim->flags & kJumpFlags) != 0 || !is_transform_anim(anim))
+            continue;
+        const double step = (double) anim->animation_speed * swrModel_GlobalAnimationSpeed * dt;
+        const double moved = (double) anim->animation_time - t.timeBefore;
+        const double tol = 1e-4 + 1e-3 * fabs(step);
+        const double dur = anim->animation_duration;
+        t.advancing = step != 0.0 && (fabs(moved - step) <= tol || fabs(moved - step + dur) <= tol ||
+                                      fabs(moved - step - dur) <= tol);
+    }
+    // Animations not in this tick (unloaded, or no longer a live transform animation) are dropped.
+    for (auto it = s_animTracks.begin(); it != s_animTracks.end();) {
+        if (it->second.seenTick != s_animTick)
+            it = s_animTracks.erase(it);
+        else
+            ++it;
+    }
+}
+
 void smoothing_note_time_entry(int index, float seconds, int fracScale, int fracDigits,
                                const char *screenText) {
     if (s_inTick)
@@ -927,6 +984,7 @@ void smoothing_reset() {
     s_matrices.clear();
     s_cameras.clear();
     s_colors.clear();
+    s_animTracks.clear();
     s_hudSamples = 0;
     s_inTick = false;
     s_timeTick.clear();
