@@ -3593,8 +3593,41 @@
           if (gi === state.active && g.baked) {
             const info = document.createElement('div');
             info.className = 'dim small';
-            info.textContent = `Already in the model (${fmt(Math.abs(g.rpm))} RPM): it spins in game and stays when the pod is built again. Read-only here.`;
+            info.textContent = g.src
+              ? `Already in the model (was ${fmt(Math.abs(g.orig.rpm))} RPM): change its speed, direction or axis; Build writes it into the model. RPM 0 stops it for good.`
+              : `Already in the model (${fmt(Math.abs(g.rpm))} RPM): it spins in game and stays when the pod is built again. Read-only here.`;
             el.appendChild(info);
+            if (g.src) {
+              el.appendChild(
+                vecRow('Axis', g.axis, () => {
+                  g.axis = nrm(g.axis);
+                  updateGizmo();
+                  markDirty();
+                }),
+              );
+              const r = document.createElement('div');
+              r.className = 'row';
+              r.innerHTML = `<label class="small" style="width:52px">RPM</label><input type="number" step="10" value="${fmt(g.rpm)}">
+          <button title="Flip spin direction">⇄</button><button data-r="undo" title="Back to how the model has it">Reset</button>`;
+              r.querySelector('input').onchange = (e) => {
+                g.rpm = parseFloat(e.target.value) || 0;
+                renderGroups();
+                markDirty();
+              };
+              r.querySelector('button').onclick = () => {
+                g.rpm = -g.rpm;
+                renderGroups();
+                markDirty();
+              };
+              r.querySelector('[data-r=undo]').onclick = () => {
+                g.rpm = g.orig.rpm;
+                g.axis = g.orig.axis.slice();
+                renderGroups();
+                updateGizmo();
+                markDirty();
+              };
+              el.appendChild(r);
+            }
           } else if (gi === state.active) {
             if (g.type === 'spin') {
               el.appendChild(
@@ -4045,7 +4078,7 @@
             }
             if (!tris.size || !ref) continue;
             // The axis goes through the node's pivot, in the frame its meshes are drawn in.
-            state.bakedGroups.push({
+            const g = {
               id: state.nextId++,
               type: 'spin',
               baked: true,
@@ -4057,7 +4090,20 @@
               offset: [0, 0, 0],
               scale: 1,
               cut: null,
-            });
+            };
+            // Where it lives (to change it on Build: its animation, or the spinNodes entry the mod turns) and
+            // how it was, so only a changed part is touched.
+            g.src = {
+              id,
+              node: sp.node,
+              anim: sp.anim,
+              mod: !!sp.mod,
+              axis: sp.axis.slice(),
+              sense: meshSense(ref),
+              localToPod: ref.localToPod,
+            };
+            g.orig = { rpm: g.rpm, axis: g.axis.slice() };
+            state.bakedGroups.push(g);
           }
         if (carried) {
           state.carry = { spinNodes: carried.spinNodes || [], trailNodes: carried.trailNodes || [] };
@@ -4074,7 +4120,7 @@
         const n = state.bakedGroups.length;
         return (
           (carried ? ' · it carries its own edits (loaded)' : '') +
-          (n ? ` · ${n} spinning part${n > 1 ? 's' : ''} already in the model (shown, read-only)` : '')
+          (n ? ` · ${n} spinning part${n > 1 ? 's' : ''} already in the model (shown; RPM and axis editable)` : '')
         );
       }
       // Two edits documents as one (a pod's two models can each carry some).
@@ -4084,6 +4130,26 @@
           if (a[k] || b[k]) out[k] = [...(a[k] || []), ...(b[k] || [])];
         return out;
       }
+      // A spinning part already in the model whose RPM or axis was changed here.
+      const bakedChanged = (g) =>
+        g.baked &&
+        g.src &&
+        g.orig &&
+        (Math.abs(g.rpm - g.orig.rpm) > 1e-6 || g.axis.some((c, i) => Math.abs(c - g.orig.axis[i]) > 1e-6));
+      const bakedNodeKey = (g) => `${g.src.id}:${g.src.node.toString(16)}`;
+      // Its RPM and axis in the node's own frame (what the model / the mod's spinNodes keep).
+      function bakedNodeSpin(g) {
+        const axisSame = g.axis.every((c, i) => Math.abs(c - g.orig.axis[i]) <= 1e-6);
+        return {
+          rpm: g.rpm * g.src.sense,
+          axis: axisSame ? g.src.axis.slice() : nrm(xfDir(invAffine(g.src.localToPod), g.axis)),
+        };
+      }
+      // Changed parts the model animates: patches for PodBake.patchSpinAnims.
+      const bakedAnimPatches = () =>
+        state.groups
+          .filter((g) => bakedChanged(g) && !g.src.mod && g.src.anim)
+          .map((g) => ({ id: g.src.id, anim: g.src.anim, ...bakedNodeSpin(g) }));
       // The carried nodes for the next Build: a node moved by however much this Build grew the head of its
       // model (the bake inserts at the header, moving everything after it).
       function carriedNodes(baked) {
@@ -4093,8 +4159,20 @@
             sh = shift.get(+mid) || 0;
           return sh && off !== undefined ? { ...n, node: `${mid}:${(parseInt(off, 16) + sh).toString(16)}` } : n;
         };
-        const c = state.carry || {};
-        return { spinNodes: (c.spinNodes || []).map(moved), trailNodes: (c.trailNodes || []).map(moved) };
+        const c = state.carry || {},
+          edited = new Map();
+        for (const g of state.groups) if (bakedChanged(g) && g.src.mod) edited.set(bakedNodeKey(g), bakedNodeSpin(g));
+        const spin = (n) => {
+          const e = edited.get(String(n.node).toLowerCase());
+          return e ? { ...n, rpm: num(e.rpm), axis: e.axis.map(num) } : n;
+        };
+        return {
+          spinNodes: (c.spinNodes || [])
+            .map(spin)
+            .filter((n) => +n.rpm)
+            .map(moved),
+          trailNodes: (c.trailNodes || []).map(moved),
+        };
       }
       // The in-game edits Build writes (pod_edits/<Pod>.json, also carried in the model): the full edits
       // without the editor's own parts, the hide / spin lines' meshes where they are in the built models,
@@ -4184,6 +4262,12 @@
           doc = PB.newEdits(p.model);
         doc.rpmSense = 'mesh';
         if (state.baseFps && Object.keys(state.baseFps).length) doc.baseModels = { ...state.baseFps };
+        // Changes to the spinning parts already in the model (node frame), so they come back when reopened.
+        const bs = state.groups.filter(bakedChanged).map((g) => {
+          const n = bakedNodeSpin(g);
+          return { node: bakedNodeKey(g), rpm: num(n.rpm), axis: n.axis.map(num6) };
+        });
+        if (bs.length) doc.bakedSpins = bs;
         const groups = [];
         for (const g of state.groups) {
           if (g.baked) continue; // already in the model
@@ -4387,6 +4471,18 @@
           }
         }
         state.groups = [...(state.bakedGroups || [])]; // the model's own spinning parts stay
+        {
+          const edited = new Map((doc.bakedSpins || []).map((b) => [String(b.node).toLowerCase(), b]));
+          for (const g of state.groups) {
+            if (!g.src || !g.orig) continue;
+            g.rpm = g.orig.rpm;
+            g.axis = g.orig.axis.slice();
+            const b = edited.get(bakedNodeKey(g));
+            if (!b) continue;
+            g.rpm = (+b.rpm || 0) * g.src.sense;
+            if (Array.isArray(b.axis) && b.axis.length === 3) g.axis = nrm(xfDir(g.src.localToPod, b.axis.map(Number)));
+          }
+        }
         state.layout.cur = Object.fromEntries(BASE_KINDS.map((k) => [k, state.layout.stock[k].slice()]));
         Object.assign(state.layout.cur, extraDefaults(state.layout.cur));
         state.layout.set = {};
@@ -5017,6 +5113,10 @@
           }
           const full = buildEdits(),
             model = state.pod.model;
+          // Spinning parts already in the model that were changed here: their animations, patched in.
+          const animPatches = bakedAnimPatches(),
+            unpatched = block;
+          if (animPatches.length) block = window.PodBake.patchSpinAnims(block, animPatches);
           const hasSpins = state.groups.some(
             (g) => g.type === 'spin' && !g.baked && [...g.tris.values()].some((s) => s.size),
           );
@@ -5032,6 +5132,7 @@
               full,
               state.meshes.map((m) => m.key),
             );
+          else if (animPatches.length) baked = { models: [], log: [] };
           else {
             const { ids } = window.PodBake.podModels(
               block,
@@ -5043,6 +5144,16 @@
                 ? ` If replacement_models/ holds ${ids.map((i) => i + '.bin').join(' or ')} from an earlier bake of this pod, delete it.`
                 : '');
           }
+          for (const id of new Set(animPatches.map((p) => p.id))) {
+            if (baked.models.some((r) => r.modelId === id)) continue; // baked from the patched block already
+            const PB = window.PodBake;
+            baked.models.push({
+              modelId: id,
+              bytes: PB.rawmFromBlock(block, id),
+              baseFp: PB.fingerprint(...PB.readBlockEntry(unpatched, id)),
+            });
+          }
+          if (animPatches.length) baked.log.push(`changed ${animPatches.length} spinning part(s) already in the model`);
           const runtime = runtimeEdits(block, baked),
             runtimeJson = editsText(runtime);
           // The pod's edits also go into its model (the alt model, named like the edits file), so the .bin

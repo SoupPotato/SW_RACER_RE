@@ -901,7 +901,14 @@
           const axis = [m.f32(values), m.f32(values + 4), m.f32(values + 8)];
           const turn = m.f32(values + 16 * (nk - 1) + 12) - m.f32(values + 12);
           if (!turn) continue;
-          out.push({ node, pivot: pivotOf(node), axis, rpm: ((turn / 360) * 60) / period, meshes: meshesUnder(node) });
+          out.push({
+            node,
+            anim: a,
+            pivot: pivotOf(node),
+            axis,
+            rpm: ((turn / 360) * 60) / period,
+            meshes: meshesUnder(node),
+          });
         }
     } catch {
       /* not a readable model */
@@ -912,6 +919,51 @@
       const node = parseInt(off, 16);
       if (!(node > 0) || node + PIVOT_NODE_SIZE > m.len) continue;
       out.push({ node, pivot: pivotOf(node), axis: sn.axis, rpm: +sn.rpm, meshes: meshesUnder(node), mod: true });
+    }
+    return out;
+  }
+
+  // A copy of the block with spinning parts already in its models changed: patches [{ id, anim, rpm, axis }]
+  // (anim: the axis-angle animation's offset in model id, as bakedSpins gives it; rpm / axis in the node's
+  // own frame). The animation keeps its keyframes: their times are scaled for the new speed, their angles
+  // flipped for the other direction, their axis replaced; rpm 0 holds every key at the first angle.
+  function patchSpinAnims(block, patches) {
+    const out = new Uint8Array(block),
+      dv = new DataView(out.buffer);
+    for (const p of patches) {
+      const [mask, raw] = readBlockEntry(out, p.id),
+        base = raw.byteOffset;
+      const m = new Model(mask, raw),
+        b = p.anim + 220;
+      if (p.anim + ANIM_SIZE > m.len || (m.u32(b + 36) & 0xf) !== ANIM_TYPE_AXIS_ANGLE)
+        throw new BakeError(
+          `model ${p.id}: no spinning animation at ${hex(p.anim)} (export made from other model data?)`,
+        );
+      const times = m.ptr(b + 64),
+        values = m.ptr(b + 68),
+        nk = m.u32(b + 40),
+        period = m.f32(b + 24);
+      if (!times || !values || nk < 2 || !(period > 0))
+        throw new BakeError(`model ${p.id}: unreadable spinning animation at ${hex(p.anim)}`);
+      const a0 = m.f32(values + 12),
+        turn = m.f32(values + 16 * (nk - 1) + 12) - a0;
+      const oldRpm = ((turn / 360) * 60) / period,
+        rpm = +p.rpm || 0;
+      const putf = (o, v) => dv.setFloat32(base + o, v, false);
+      if (rpm && oldRpm) {
+        const k = Math.abs(oldRpm) / Math.abs(rpm); // new duration / old
+        for (let i = 0; i < nk; i++) putf(times + 4 * i, m.f32(times + 4 * i) * k);
+        for (const o of [20, 24, 28, 32, 44, 48, 56]) putf(b + o, m.f32(b + o) * k); // start, end, durations, time
+      }
+      for (let i = 0; i < nk; i++) {
+        const v = values + 16 * i,
+          ang = m.f32(v + 12);
+        putf(v + 12, !rpm ? a0 : Math.sign(rpm) !== Math.sign(oldRpm) ? 2 * a0 - ang : ang);
+        if (p.axis) {
+          const l = Math.hypot(...p.axis) || 1;
+          for (let j = 0; j < 3; j++) putf(v + 4 * j, p.axis[j] / l);
+        }
+      }
     }
     return out;
   }
@@ -1522,6 +1574,7 @@
     rawmWithEdits,
     rawmFromBlock,
     bakedSpins,
+    patchSpinAnims,
     podIndex,
     EDITS_FORMAT,
     EDITS_VERSION,
