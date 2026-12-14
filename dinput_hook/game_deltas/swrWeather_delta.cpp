@@ -8,10 +8,13 @@
 #include <cstdio>
 #include <cstring>
 #include <cmath>
+#include <vector>
 
 extern "C" {
 #include <macros.h>
 #include <Swr/swrWeather.h>
+#include <Swr/swrPlayerHUD.h>
+#include <Swr/swrEvent.h>
 #include <Win95/DirectX.h>
 #include <Platform/std3D.h>
 #include <Primitives/rdMatrix.h>
@@ -22,6 +25,8 @@ extern FILE *hook_log;
 
 #include "../hook_helper.h"
 #include "../imgui_utils.h" // imgui_state.fov_scale
+#include "../perf_stats.h"   // rain sub-timings in the FPS overlay / hook.log
+unsigned int renderer_scene_depth_source(int *width, int *height);// renderer_hook.cpp
 
 // =============================================================================================
 // Weather particle system reimplemented in the renderer layer.
@@ -100,11 +105,9 @@ static bool weather_project(const rdVector3 *world, float *sx, float *sy, float 
 }
 
 // --- screen-depth -> world unprojection (used to place rain splashes exactly on the surface) --
-// The depth we sample is one frame old (async PBO), so it matches LAST frame's scene. Unprojecting
-// it with LAST frame's matrices lands the splash on the real (static) ground regardless of camera
-// motion -- so it can't end up hovering or sinking when the pod drives up/downhill.
-static rdMatrix44 g_scene_proj_prev, g_scene_view_prev;
-static bool g_scene_prev_valid = false;
+// The depth we sample is a frame or two old (async readback), so it is unprojected with the
+// matrices it was rendered with (kept alongside it): the splash lands on the real (static) ground
+// regardless of camera motion -- it can't hover or sink when the pod drives up/downhill.
 static rdMatrix44 g_proj_inv, g_view_inv;
 static bool g_unproj_valid = false;
 
@@ -418,58 +421,278 @@ static GLuint weather_ring_texture() {
 }
 
 // --- scene depth readback (async, for rain-splash impact detection) ---------------------------
-// One full-res depth snapshot of FB0 per frame, read into a ping-ponged PBO so the GPU->CPU copy
-// doesn't stall: we kick this frame's read into one PBO and sample LAST frame's (already-landed) one.
-// The one-frame latency is invisible for splash placement. Only run while rain is active.
-static GLuint g_depth_pbo[2] = {0, 0};
-static int g_depth_w = 0, g_depth_h = 0;
-static int g_depth_cur = 0;                // PBO we read INTO this frame
-static bool g_depth_primed = false;        // the other PBO holds a valid prior frame
-static const float *g_depth_map = nullptr; // mapped prev-frame depth (valid between begin/end only)
+// A shrunk depth snapshot (1/WDEPTH_DOWN of the screen each way) is taken on the GPU each frame
+// and read back into a ring of PBOs, each with a fence. The CPU only ever copies out a snapshot
+// whose fence has already signalled, so it never waits on the GPU; the latest one that has
+// landed (usually 1-2 frames old) is kept in g_depth_cpu with the camera it was taken from, so
+// impacts unproject onto the right surface. Only runs while rain is active.
+// Source: the 3D scene's own depth (DEPTH_COMPONENT32), resolved here from the scene framebuffer
+// (not borrowed from the shadow pass). (Copying FB0's -- the window's -- depth into
+// a texture silently failed: different depth format, so the copy kept stale contents.) A tiny shader then draws that depth, shrunk,
+// into an R32F colour target, and the colour target is what is read back: reading a DEPTH buffer
+// back as floats made the driver convert it on the CPU (~2 ms a frame), a float colour read doesn't.
+#define WDEPTH_DOWN 4
+#define WDEPTH_RING 3
+static GLuint g_depth_pbo[WDEPTH_RING] = {};
+static GLsync g_depth_fence[WDEPTH_RING] = {};
+static rdMatrix44 g_depth_slot_proj[WDEPTH_RING], g_depth_slot_view[WDEPTH_RING];
+static GLuint g_depth_full_tex = 0, g_depth_full_fbo = 0; // full-res copy of FB0's depth (fallback)
+static GLuint g_depth_small_tex = 0, g_depth_small_fbo = 0;// shrunk depth as R32F colour, read back
+static GLuint g_depth_prog = 0, g_depth_vao = 0;
+static GLint g_depth_prog_tex = -1;
+static bool g_depth_prog_failed = false;
 
-// Kick this frame's async depth read and map the previous frame's result for sampling. Leaves
-// GL_PIXEL_PACK_BUFFER unbound (the later picking glReadPixels must not accidentally target a PBO).
+// Full-screen triangle that writes the source depth texture's value as colour.
+static GLuint weather_depth_program() {
+    if (g_depth_prog != 0 || g_depth_prog_failed)
+        return g_depth_prog;
+    static const char *kVS = "#version 330 core\n"
+                             "out vec2 uv;\n"
+                             "void main() {\n"
+                             "    vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);\n"
+                             "    uv = p;\n"
+                             "    gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);\n"
+                             "}\n";
+    static const char *kFS = "#version 330 core\n"
+                             "in vec2 uv;\n"
+                             "uniform sampler2D depthTex;\n"
+                             "out float depth;\n"
+                             "void main() { depth = texture(depthTex, uv).r; }\n";
+    auto compile = [](GLenum type, const char *src) -> GLuint {
+        const GLuint sh = glCreateShader(type);
+        glShaderSource(sh, 1, &src, nullptr);
+        glCompileShader(sh);
+        GLint ok = 0;
+        glGetShaderiv(sh, GL_COMPILE_STATUS, &ok);
+        if (!ok) {
+            glDeleteShader(sh);
+            return 0;
+        }
+        return sh;
+    };
+    const GLuint vs = compile(GL_VERTEX_SHADER, kVS), fs = compile(GL_FRAGMENT_SHADER, kFS);
+    GLuint prog = 0;
+    if (vs && fs) {
+        prog = glCreateProgram();
+        glAttachShader(prog, vs);
+        glAttachShader(prog, fs);
+        glLinkProgram(prog);
+        GLint ok = 0;
+        glGetProgramiv(prog, GL_LINK_STATUS, &ok);
+        if (!ok) {
+            glDeleteProgram(prog);
+            prog = 0;
+        }
+    }
+    if (vs)
+        glDeleteShader(vs);
+    if (fs)
+        glDeleteShader(fs);
+    if (prog == 0) {
+        g_depth_prog_failed = true;
+        if (hook_log) {
+            fprintf(hook_log, "[weather] rain depth shader failed: no rain splashes\n");
+            fflush(hook_log);
+        }
+        return 0;
+    }
+    g_depth_prog = prog;
+    g_depth_prog_tex = glGetUniformLocation(prog, "depthTex");
+    glGenVertexArrays(1, &g_depth_vao);
+    return prog;
+}
+static int g_depth_src_w = 0, g_depth_src_h = 0;           // screen size the targets were made for
+static int g_depth_full_w = 0, g_depth_full_h = 0;         // size g_depth_full_tex was made at
+static int g_depth_w = 0, g_depth_h = 0;                   // size of the read-back (shrunk) depth
+static int g_depth_cur = 0;                                // ring slot written next
+static bool g_depth_primed = false;                        // false: drop everything (size/race change)
+static std::vector<float> g_depth_cpu;                     // latest landed snapshot
+static rdMatrix44 g_depth_cpu_proj, g_depth_cpu_view;      // ...and the camera it was taken with
+static bool g_depth_cpu_valid = false;
+static const float *g_depth_map = nullptr; // g_depth_cpu's data while valid (sampling reads this)
+
+static void weather_depth_drop_fences() {
+    for (int k = 0; k < WDEPTH_RING; k++)
+        if (g_depth_fence[k]) {
+            glDeleteSync(g_depth_fence[k]);
+            g_depth_fence[k] = nullptr;
+        }
+    g_depth_cpu_valid = false;
+}
+
+// Take in any snapshot that has landed, then kick this frame's. Leaves GL_PIXEL_PACK_BUFFER unbound
+// (the later picking glReadPixels must not accidentally target a PBO).
 static void weather_depth_begin() {
     g_depth_map = nullptr;
     const int w = (int) swrDisplay_screenWidth;
     const int h = (int) swrDisplay_screenHeight;
     if (w <= 0 || h <= 0)
         return;
-    if (g_depth_pbo[0] == 0)
-        glGenBuffers(2, g_depth_pbo);
-    if (g_depth_w != w || g_depth_h != h) {
-        for (int k = 0; k < 2; k++) {
-            glBindBuffer(GL_PIXEL_PACK_BUFFER, g_depth_pbo[k]);
-            glBufferData(GL_PIXEL_PACK_BUFFER, (GLsizeiptr) w * h * (GLsizeiptr) sizeof(float),
-                         nullptr, GL_STREAM_READ);
+    const int sw = (w + WDEPTH_DOWN - 1) / WDEPTH_DOWN;
+    const int sh = (h + WDEPTH_DOWN - 1) / WDEPTH_DOWN;
+    GLint prev_tex = 0, prev_read = 0, prev_draw = 0;
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &prev_tex);
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &prev_read);
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &prev_draw);
+    if (g_depth_pbo[0] == 0) {
+        glGenBuffers(WDEPTH_RING, g_depth_pbo);
+        glGenTextures(1, &g_depth_full_tex);
+        glGenTextures(1, &g_depth_small_tex);
+        glGenFramebuffers(1, &g_depth_full_fbo);
+        glGenFramebuffers(1, &g_depth_small_fbo);
+    }
+    if (!g_depth_primed)
+        weather_depth_drop_fences();
+    if (g_depth_src_w != w || g_depth_src_h != h) {
+        // The shrunk depth, as a float colour target.
+        glBindTexture(GL_TEXTURE_2D, g_depth_small_tex);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_R32F, sw, sh, 0, GL_RED, GL_FLOAT, nullptr);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glBindFramebuffer(GL_FRAMEBUFFER, g_depth_small_fbo);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_depth_small_tex, 0);
+        {
+            const GLenum db = GL_COLOR_ATTACHMENT0;
+            glDrawBuffers(1, &db);
         }
-        g_depth_w = w;
-        g_depth_h = h;
-        g_depth_primed = false; // size changed -> prior contents are stale
+        glReadBuffer(GL_COLOR_ATTACHMENT0);
+        for (int k = 0; k < WDEPTH_RING; k++) {
+            glBindBuffer(GL_PIXEL_PACK_BUFFER, g_depth_pbo[k]);
+            glBufferData(GL_PIXEL_PACK_BUFFER, (GLsizeiptr) sw * sh * (GLsizeiptr) sizeof(float), nullptr,
+                         GL_STREAM_READ);
+        }
+        glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+        g_depth_src_w = w;
+        g_depth_src_h = h;
+        g_depth_w = sw;
+        g_depth_h = sh;
+        weather_depth_drop_fences();
         g_depth_cur = 0;
     }
-    glBindBuffer(GL_PIXEL_PACK_BUFFER, g_depth_pbo[g_depth_cur]);
-    glReadPixels(0, 0, w, h, GL_DEPTH_COMPONENT, GL_FLOAT, nullptr); // async into the current PBO
-    if (g_depth_primed) {
-        glBindBuffer(GL_PIXEL_PACK_BUFFER, g_depth_pbo[g_depth_cur ^ 1]);
-        g_depth_map = (const float *) glMapBufferRange(
-            GL_PIXEL_PACK_BUFFER, 0, (GLsizeiptr) w * h * (GLsizeiptr) sizeof(float), GL_MAP_READ_BIT);
+    g_depth_primed = true;
+
+    // 1) Newest snapshot that has landed -> CPU copy (never blocks: zero-timeout fence checks).
+    // Every slot, oldest first (the oldest is the one at the cursor, written WDEPTH_RING frames ago),
+    // so a newer landed snapshot overrides an older one.
+    for (int age = WDEPTH_RING; age >= 1; age--) {
+        const int k = (g_depth_cur - age + 2 * WDEPTH_RING) % WDEPTH_RING;
+        if (!g_depth_fence[k])
+            continue;
+        const GLenum st = glClientWaitSync(g_depth_fence[k], 0, 0);
+        if (st != GL_ALREADY_SIGNALED && st != GL_CONDITION_SATISFIED)
+            continue;
+        glDeleteSync(g_depth_fence[k]);
+        g_depth_fence[k] = nullptr;
+        glBindBuffer(GL_PIXEL_PACK_BUFFER, g_depth_pbo[k]);
+        const size_t n = (size_t) sw * (size_t) sh;
+        const void *src = glMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, (GLsizeiptr) (n * sizeof(float)), GL_MAP_READ_BIT);
+        if (src) {
+            g_depth_cpu.resize(n);
+            memcpy(g_depth_cpu.data(), src, n * sizeof(float));
+            glUnmapBuffer(GL_PIXEL_PACK_BUFFER);
+            g_depth_cpu_proj = g_depth_slot_proj[k];
+            g_depth_cpu_view = g_depth_slot_view[k];
+            g_depth_cpu_valid = true;
+        }
     }
     glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+
+    // 2) This frame's snapshot into the next free slot (skipped if that slot is still in flight).
+    const int k = g_depth_cur;
+    const GLuint prog = weather_depth_program();
+    if (!g_depth_fence[k] && prog != 0) {
+        // The scene's depth, resolved here from the scene framebuffer (same format both sides, so the
+        // blit is legal; a multisample source resolves at the same size).
+        GLuint src_tex = 0;
+        {
+            int fw = 0, fh = 0;
+            const GLuint scene_fbo = renderer_scene_depth_source(&fw, &fh);
+            if (scene_fbo != 0 && fw > 0 && fh > 0) {
+                if (g_depth_full_w != fw || g_depth_full_h != fh) {
+                    glBindTexture(GL_TEXTURE_2D, g_depth_full_tex);
+                    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT32, fw, fh, 0, GL_DEPTH_COMPONENT, GL_FLOAT,
+                                 nullptr);
+                    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+                    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+                    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_NONE);
+                    glBindFramebuffer(GL_FRAMEBUFFER, g_depth_full_fbo);
+                    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, g_depth_full_tex, 0);
+                    glDrawBuffer(GL_NONE);
+                    glReadBuffer(GL_NONE);
+                    g_depth_full_w = fw;
+                    g_depth_full_h = fh;
+                }
+                glBindFramebuffer(GL_READ_FRAMEBUFFER, scene_fbo);
+                glBindFramebuffer(GL_DRAW_FRAMEBUFFER, g_depth_full_fbo);
+                glBlitFramebuffer(0, 0, fw, fh, 0, 0, fw, fh, GL_DEPTH_BUFFER_BIT, GL_NEAREST);
+                src_tex = g_depth_full_tex;
+            }
+        }
+        if (src_tex != 0) {// nothing to read this frame otherwise
+            // Draw it shrunk into the R32F target (all state touched here is put back below).
+            GLint prev_prog = 0, prev_vao = 0, prev_active = 0, prev_vp[4] = {};
+            glGetIntegerv(GL_CURRENT_PROGRAM, &prev_prog);
+            glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &prev_vao);
+            glGetIntegerv(GL_ACTIVE_TEXTURE, &prev_active);
+            glGetIntegerv(GL_VIEWPORT, prev_vp);
+            const GLboolean had_depth = glIsEnabled(GL_DEPTH_TEST), had_blend = glIsEnabled(GL_BLEND),
+                            had_cull = glIsEnabled(GL_CULL_FACE), had_scissor = glIsEnabled(GL_SCISSOR_TEST);
+            GLboolean prev_mask[4] = {};
+            glGetBooleanv(GL_COLOR_WRITEMASK, prev_mask);
+            glActiveTexture(GL_TEXTURE0);
+            GLint prev_tex0 = 0, prev_cmp = GL_NONE;
+            glGetIntegerv(GL_TEXTURE_BINDING_2D, &prev_tex0);
+            glBindTexture(GL_TEXTURE_2D, src_tex);
+            glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, &prev_cmp);
+            if (prev_cmp != GL_NONE)// sample the raw depth, not a shadow comparison
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_NONE);
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, g_depth_small_fbo);
+            glViewport(0, 0, sw, sh);
+            glDisable(GL_DEPTH_TEST);
+            glDisable(GL_BLEND);
+            glDisable(GL_CULL_FACE);
+            glDisable(GL_SCISSOR_TEST);
+            glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+            glUseProgram(prog);
+            glUniform1i(g_depth_prog_tex, 0);
+            glBindVertexArray(g_depth_vao);
+            glDrawArrays(GL_TRIANGLES, 0, 3);
+            glBindVertexArray((GLuint) prev_vao);
+            glUseProgram((GLuint) prev_prog);
+            if (prev_cmp != GL_NONE)
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, prev_cmp);
+            glBindTexture(GL_TEXTURE_2D, (GLuint) prev_tex0);
+            glActiveTexture((GLenum) prev_active);
+            glViewport(prev_vp[0], prev_vp[1], prev_vp[2], prev_vp[3]);
+            if (had_depth)
+                glEnable(GL_DEPTH_TEST);
+            if (had_blend)
+                glEnable(GL_BLEND);
+            if (had_cull)
+                glEnable(GL_CULL_FACE);
+            if (had_scissor)
+                glEnable(GL_SCISSOR_TEST);
+            glColorMask(prev_mask[0], prev_mask[1], prev_mask[2], prev_mask[3]);
+            // ...and read that back (async into the PBO).
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, g_depth_small_fbo);
+            glBindBuffer(GL_PIXEL_PACK_BUFFER, g_depth_pbo[k]);
+            glReadPixels(0, 0, sw, sh, GL_RED, GL_FLOAT, nullptr);
+            glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+            g_depth_fence[k] = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+            g_depth_slot_proj[k] = g_scene_proj;
+            g_depth_slot_view[k] = g_scene_view;
+            g_depth_cur = (k + 1) % WDEPTH_RING;
+        }
+    }
+    glBindTexture(GL_TEXTURE_2D, (GLuint) prev_tex);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint) prev_read);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, (GLuint) prev_draw);
+    if (g_depth_cpu_valid)
+        g_depth_map = g_depth_cpu.data();
 }
 
-// Unmap the sampled PBO and advance the ping-pong. Leaves GL_PIXEL_PACK_BUFFER unbound.
 static void weather_depth_end() {
-    if (g_depth_map) {
-        glBindBuffer(GL_PIXEL_PACK_BUFFER, g_depth_pbo[g_depth_cur ^ 1]);
-        glUnmapBuffer(GL_PIXEL_PACK_BUFFER);
-        glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
-        g_depth_map = nullptr;
-    }
-    if (g_depth_pbo[0] != 0) {
-        g_depth_cur ^= 1; // this frame's read becomes next frame's "previous"
-        g_depth_primed = true;
-    }
+    g_depth_map = nullptr;
 }
 
 // Scene window-z at a top-left-origin screen pixel from the mapped previous-frame depth; returns 1.0
@@ -477,11 +700,16 @@ static void weather_depth_end() {
 static float weather_depth_at(float sx, float sy) {
     if (!g_depth_map)
         return 1.0f;
-    const int x = (int) sx;
-    const int y = (int) sy;
-    if (x < 0 || y < 0 || x >= g_depth_w || y >= g_depth_h)
+    if (sx < 0.0f || sy < 0.0f)
         return 1.0f;
-    const int row = g_depth_h - 1 - y; // glReadPixels origin is bottom-left; sy is top-left
+    const int x = (int) sx / WDEPTH_DOWN; // screen px -> shrunk depth texel
+    const int y = (int) sy / WDEPTH_DOWN;
+    if (x >= g_depth_w || y >= g_depth_h)
+        return 1.0f;
+    // glReadPixels origin is bottom-left; sy is top-left (flip in screen px, then shrink)
+    const int row = (g_depth_src_h - 1 - (int) sy) / WDEPTH_DOWN;
+    if (row < 0)
+        return 1.0f;
     return g_depth_map[(size_t) row * (size_t) g_depth_w + (size_t) x];
 }
 
@@ -491,7 +719,7 @@ static float weather_depth_at(float sx, float sy) {
 // makes the neighbours land on different surfaces -> a wild normal that the caller's up-facing test
 // then rejects, so the big ring can't straddle the edge and float.
 static bool weather_surface_at(float sx, float sy, float s0, rdVector3 *hit, rdVector3 *normal) {
-    const float D = 3.0f; // neighbour offset in screen px
+    const float D = (float) WDEPTH_DOWN; // neighbour offset in screen px: the next depth texel
     const float sr = weather_depth_at(sx + D, sy);
     const float sd = weather_depth_at(sx, sy + D);
     if (sr >= 0.9999f || sd >= 0.9999f)
@@ -643,6 +871,28 @@ void swrWeather_TickAndDraw(const rdMatrix44 *proj, const rdMatrix44 *view) {
     g_sh = (float) swrDisplay_screenHeight;
     g_rgb = ((D3DCOLOR) swrWeather_particleColor[0] << 16) |
             ((D3DCOLOR) swrWeather_particleColor[1] << 8) | (D3DCOLOR) swrWeather_particleColor[2];
+    {// log the track's rain settings whenever they change (for comparing tracks)
+        static int last_cap = -1;
+        static float last_fall = -1.0f, last_drift = -1.0f, last_stretch = -1.0f;
+        static uint32_t last_rgba = 0;
+        const uint32_t rgba = (uint32_t) swrWeather_particleColor[0] << 24 | (uint32_t) swrWeather_particleColor[1] << 16 |
+                              (uint32_t) swrWeather_particleColor[2] << 8 | (uint32_t) swrWeather_particleColor[3];
+        if (hook_log != nullptr && g_is_rain &&
+            (last_cap != swrWeather_particleCap || last_fall != swrWeather_velocityY ||
+             last_drift != swrWeather_velocityX || last_stretch != swrWeather_stretchFactor || last_rgba != rgba)) {
+            last_cap = swrWeather_particleCap;
+            last_fall = swrWeather_velocityY;
+            last_drift = swrWeather_velocityX;
+            last_stretch = swrWeather_stretchFactor;
+            last_rgba = rgba;
+            fprintf(hook_log,
+                    "[weather] track rain: cap %d (drops %d), fall %.1f, drift %.1f, stretch %.2f, rgba %d,%d,%d,%d\n",
+                    last_cap, last_cap * WPART_PER_CAP, (double) last_fall, (double) last_drift,
+                    (double) last_stretch, (int) swrWeather_particleColor[0], (int) swrWeather_particleColor[1],
+                    (int) swrWeather_particleColor[2], (int) swrWeather_particleColor[3]);
+            fflush(hook_log);
+        }
+    }
     // Fade alpha: ramp to 0 over WPART_FADE_TIME while fading out (SNW->NSNW), full otherwise.
     if (g_weather_fading) {
         g_fade_alpha -= g_dt / WPART_FADE_TIME;
@@ -679,15 +929,18 @@ void swrWeather_TickAndDraw(const rdMatrix44 *proj, const rdMatrix44 *view) {
     int active = 0;
 
     // Rain only: snapshot the scene depth (async) so we can tell when a drop reaches the ground.
-    if (g_is_rain)
+    if (g_is_rain) {
+        perf_section_begin(kPerfRainDepth);
         weather_depth_begin();
+        perf_section_end(kPerfRainDepth);
+    }
 
     // The depth we just mapped was rendered LAST frame; cache the inverse of LAST frame's matrices so
     // an impact can unproject the sampled depth onto the real surface (see weather_unproject).
     g_unproj_valid = false;
-    if (g_is_rain && g_depth_map && g_scene_prev_valid)
-        g_unproj_valid = mat44_inverse(&g_scene_proj_prev, &g_proj_inv) &&
-                         mat44_inverse(&g_scene_view_prev, &g_view_inv);
+    if (g_is_rain && g_depth_map)// the camera the sampled depth snapshot was taken with
+        g_unproj_valid = mat44_inverse(&g_depth_cpu_proj, &g_proj_inv) &&
+                         mat44_inverse(&g_depth_cpu_view, &g_view_inv);
 
     // Integrate + cull + draw the live particles.
     for (int i = 0; i < WPART_MAX; i++) {
@@ -746,6 +999,7 @@ void swrWeather_TickAndDraw(const rdMatrix44 *proj, const rdMatrix44 *view) {
 
     flush_batch(g_is_rain, weather_soft_texture());
 
+    perf_section_begin(kPerfRainSplash);
     // Rain splash rings: expand + fade flat on the surface each drop hit. Horizontal world quads
     // (normal = world up) so they foreshorten with the scene and depth-test against it; the centre is
     // nudged a few units toward the camera so the ring sits just in front of the ground it lies on
@@ -790,6 +1044,7 @@ void swrWeather_TickAndDraw(const rdMatrix44 *proj, const rdMatrix44 *view) {
         batch_quad(pts, cols, uvs, ccz);
     }
     flush_batch(true, weather_ring_texture());
+    perf_section_end(kPerfRainSplash);
 
     // Faded out -> fully off + clear the pool, until the next snow/rain region re-enables.
     if (g_weather_fading && g_fade_alpha <= 0.0f) {
@@ -799,10 +1054,60 @@ void swrWeather_TickAndDraw(const rdMatrix44 *proj, const rdMatrix44 *view) {
         swrWeather_enabled = 0;
         g_weather_fading = false;
     }
+}
 
-    // Remember this frame's matrices: next frame samples this frame's depth and unprojects it with
-    // these, so the depth and the matrices that rendered it always match (exact surface placement).
-    g_scene_proj_prev = g_scene_proj;
-    g_scene_view_prev = g_scene_view;
-    g_scene_prev_valid = true;
+// =============================================================================================
+// Rain overrides: Baroo Coast and Grabvine Gateway get Fire Mountain Rally's rain (its
+// values as the game sets them: 60 cap, fall 1000, drift 50, stretch 7, white at alpha 40). Track
+// models: Baroo Coast 139, Grabvine Gateway 140, Fire Mountain Rally 141. (Inferno, 129, keeps the
+// game's no-rain: it is mostly inside a volcano.)
+typedef void(swrPlayerHUD_SetupTrackOverlay_t)(int hudType, int weatherLevel);
+typedef void *(__cdecl *weather_GetItemFn)(int, int);
+#define WEATHER_JDGE_EVENT 0x4a646765 // 'Jdge'
+
+static const char *weather_override_track_name(int model) {
+    switch (model) {
+        case 139:
+            return "Baroo Coast";
+        case 140:
+            return "Grabvine Gateway";
+        default:
+            return nullptr;
+    }
+}
+
+void swrPlayerHUD_SetupTrackOverlay_delta(int hudType, int weatherLevel) {
+    hook_call_original((swrPlayerHUD_SetupTrackOverlay_t *) swrPlayerHUD_SetupTrackOverlay_ADDR, hudType,
+                       weatherLevel);
+    const swrObjJdge *jdge =
+        (const swrObjJdge *) ((weather_GetItemFn) swrEvent_GetItem_ADDR)(WEATHER_JDGE_EVENT, 0);
+    if (jdge == nullptr)
+        return;
+    const char *name = weather_override_track_name(jdge->unk1b0_modelId);
+    if (name == nullptr)
+        return;
+    const int was_on = swrWeather_enabled;
+    const int cap = swrWeather_particleCap;
+    const float vx = swrWeather_velocityX, vy = swrWeather_velocityY, st = swrWeather_stretchFactor;
+    const uint8_t c[4] = {swrWeather_particleColor[0], swrWeather_particleColor[1],
+                          swrWeather_particleColor[2], swrWeather_particleColor[3]};
+
+    swrWeather_particleCap = 60;
+    swrWeather_velocityX = 50.0f;
+    swrWeather_velocityY = 1000.0f;
+    swrWeather_stretchFactor = 7.0f;
+    swrWeather_particleColor[0] = 255;
+    swrWeather_particleColor[1] = 255;
+    swrWeather_particleColor[2] = 255;
+    swrWeather_particleColor[3] = 40;
+    if (!was_on)// (both tracks have rain already; just in case)
+        swrWeather_Enable_delta();
+
+    if (hook_log != nullptr) {
+        fprintf(hook_log,
+                "[weather] %s rain set to Fire Mountain Rally's: on %d -> 1, cap %d -> 60, fall %.1f -> 1000.0, "
+                "drift %.1f -> 50.0, stretch %.2f -> 7.00, rgba %d,%d,%d,%d -> 255,255,255,40\n",
+                name, was_on, cap, (double) vy, (double) vx, (double) st, c[0], c[1], c[2], c[3]);
+        fflush(hook_log);
+    }
 }
