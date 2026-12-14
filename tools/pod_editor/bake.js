@@ -464,7 +464,8 @@ function parseEdits(doc) {
   }
   for (const side of ['R', 'L'])
     for (const p of (doc.effects && doc.effects.trails && doc.effects.trails[side]) || [])
-      if (p.pos && p.pos.length === 3 && p.pos.every(Number.isFinite)) trails.push({ side, pos: p.pos, scale: p.scale || [1, 1, 1] });
+      // A trail with a "node" is already in the model (the edits' trailNodes place it): not added again.
+      if (!p.node && p.pos && p.pos.length === 3 && p.pos.every(Number.isFinite)) trails.push({ side, pos: p.pos, scale: p.scale || [1, 1, 1] });
   return { groups: [...groups.values()], notes, hideKeys, extraCables: !!(doc.layout && doc.layout.extraCables), trails };
 }
 
