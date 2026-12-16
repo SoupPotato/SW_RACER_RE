@@ -20,6 +20,12 @@ void pod_model_names_register_panel();
 // under it (in the header's font) at (x, y + kPodMakerDy), in kPodMakerRGB, with the header's
 // alpha; or nullptr.
 char* pod_model_names_filter(char* screenText, char** maker);
+
+// A swrTextEntries1 slot whose text starts "~F" (the game's half-scale text) drawn at `scale` of the
+// normal size instead, every time it is drawn while the slot holds that same text. Used by the race
+// minimap's position numbers; cleared with text_entry1_scale_clear each HUD build.
+void text_entry1_scale(int slot, float scale);
+void text_entry1_scale_clear();
 // The dark yellow of the stats panel's frame lines (the colour swrRace_VehicleStatisticsSubMenu
 // sets on them).
 constexpr int kPodMakerRGB[3] = {163, 190, 17};

@@ -366,8 +366,28 @@ namespace {
         }
     }
 
+    // Entries drawn at a set size every time they are drawn (the fixed-timestep render can draw a
+    // tick's entries more than once), while the slot still holds the same text.
+    struct KeptScale {
+        float scale = 0.0f;
+        char text[16] = {};
+    };
+    std::array<KeptScale, 128> g_kept{};
+
     void swrText_RenderString_delta(char* text) {
         using RenderString = void (*)(char*);
+        {
+            const ptrdiff_t off = text - &swrTextEntries1Text[0][0];
+            if (off >= 0 && off < 128 * 128 && off % 128 == 0) {
+                const KeptScale& k = g_kept[off / 128];
+                if (k.scale > 0.0f && strcmp(text, k.text) == 0) {
+                    set_half_scale(k.scale);
+                    hook_call_original((RenderString) kRenderString, text);
+                    set_half_scale(0.5f);
+                    return;
+                }
+            }
+        }
         const ptrdiff_t off = text - &swrTextEntries1Text[0][0];
         if (off >= 0 && off < 128 * 128 && off % 128 == 0 && g_slot_scale[off / 128] > 0.0f) {
             const float scale = g_slot_scale[off / 128];
@@ -396,6 +416,18 @@ namespace {
 void pod_model_names_register_panel() {
     g_enabled = config::get_int(kSec, "enabled", 1) != 0;
     debug_ui_register(&g_panel);
+}
+
+void text_entry1_scale(int slot, float scale) {
+    if (slot < 0 || slot >= 128 || strlen(swrTextEntries1Text[slot]) >= sizeof(g_kept[0].text))
+        return;
+    g_kept[slot].scale = scale;
+    strcpy(g_kept[slot].text, swrTextEntries1Text[slot]);
+}
+
+void text_entry1_scale_clear() {
+    for (auto& k: g_kept)
+        k.scale = 0.0f;
 }
 
 char* pod_model_names_filter(char* screenText, char** maker) {
